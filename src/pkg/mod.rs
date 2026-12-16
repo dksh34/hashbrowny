@@ -441,6 +441,36 @@ pub fn resolve_module_entry(cwd: &Path, name: &str) -> Result<PathBuf> {
     )
 }
 
+/// Lists installed module names from `~/.hsb/packages/`, local `.hsb_modules/`,
+/// and `hashbrowny.toml` `[dependencies]` (deduplicated and sorted).
+pub fn list_installed_modules(cwd: &Path) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+
+    for dir in [packages_root(), cwd.join(".hsb_modules")] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !name.starts_with('.') {
+                        set.insert(name);
+                    }
+                }
+            }
+        }
+    }
+
+    let manifest_path = cwd.join("hashbrowny.toml");
+    if manifest_path.is_file() {
+        if let Ok(manifest) = read_manifest(&manifest_path) {
+            for dep in manifest.dependencies.keys() {
+                set.insert(dep.clone());
+            }
+        }
+    }
+
+    set.into_iter().collect()
+}
+
 fn read_manifest(path: &Path) -> Result<PackageManifest> {
     let raw = fs::read_to_string(path)?;
     toml::from_str(&raw).with_context(|| format!("Invalid TOML in '{}'", path.display()))

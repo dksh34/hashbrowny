@@ -510,6 +510,17 @@ impl Engine {
         names
     }
 
+    /// Returns sorted `(name, params)` pairs for all user-defined functions in scope.
+    pub fn function_signatures(&self) -> Vec<(String, Vec<String>)> {
+        let mut sigs: Vec<(String, Vec<String>)> = self
+            .functions
+            .iter()
+            .map(|(name, func)| (name.clone(), func.params.clone()))
+            .collect();
+        sigs.sort_by(|a, b| a.0.cmp(&b.0));
+        sigs
+    }
+
     /// Resolves `{var}`, `{map.key}`, `{arr[0]}` references inside interpolated strings.
     pub fn lookup_interpolation(&self, expr_str: &str) -> Option<String> {
         if let Some(v) = self.get_var(expr_str) {
