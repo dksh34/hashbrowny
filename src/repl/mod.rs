@@ -9,6 +9,7 @@
 //!   (`tcsetpgrp`) for interactive tools such as `nvim`, `htop`, and `less`.
 
 use crate::engine::{ControlFlowSignal, Engine};
+use crate::grammar::registry::all_completion_phrases;
 use crate::grammar::{needs_continuation, parse_script, ENGLISH_KEYWORDS};
 use anyhow::Result;
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
@@ -71,10 +72,10 @@ impl Completer for HashbrownyHelper {
             }
         }
 
-        // 2. Structured English keyword & phrase completion
+        // 2. Structured English keyword, registry phrase, & live symbol completion
         let lower_tok = current_token.to_ascii_lowercase();
         if !lower_tok.is_empty() {
-            for &kw in ENGLISH_KEYWORDS {
+            for kw in ENGLISH_KEYWORDS.iter().copied().chain(all_completion_phrases()) {
                 if kw.starts_with(&lower_tok) {
                     candidates.push(Pair {
                         display: kw.to_string(),

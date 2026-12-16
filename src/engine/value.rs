@@ -2,8 +2,10 @@
 
 use crate::grammar::ast::{BinaryOp, CompareOp};
 use anyhow::{bail, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+pub type StreamRecord = BTreeMap<String, Value>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -220,7 +222,7 @@ impl Value {
             CompareOp::StartsWith => self.to_string().starts_with(&right.to_string()),
             CompareOp::EndsWith => self.to_string().ends_with(&right.to_string()),
             CompareOp::Eq => {
-                if let (Some(a), Some(b)) = (self.as_float(), right.as_float()) {
+                if let (Some(a), Some(b)) = (self.as_comparable_number(), right.as_comparable_number()) {
                     if !matches!(self, Value::Bool(_)) && !matches!(right, Value::Bool(_)) {
                         return (a - b).abs() < f64::EPSILON;
                     }
@@ -235,7 +237,7 @@ impl Value {
             }
             CompareOp::NotEq => !self.compare(CompareOp::Eq, right),
             CompareOp::Gt | CompareOp::Gte | CompareOp::Lt | CompareOp::Lte => {
-                if let (Some(a), Some(b)) = (self.as_float(), right.as_float()) {
+                if let (Some(a), Some(b)) = (self.as_comparable_number(), right.as_comparable_number()) {
                     match op {
                         CompareOp::Gt => a > b,
                         CompareOp::Gte => a >= b,
@@ -257,6 +259,231 @@ impl Value {
             }
         }
     }
+
+    /// Resolves numeric values OR human-readable byte sizes (`"500mb"`, `"1.5gb"`, `"256kb"`).
+    pub fn as_comparable_number(&self) -> Option<f64> {
+        if let Some(f) = self.as_float() {
+            return Some(f);
+        }
+        if let Value::String(s) = self {
+            if let Some(bytes) = parse_byte_size(s) {
+                return Some(bytes as f64);
+            }
+        }
+        None
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Value::String(s) => serde_json::Value::String(s.clone()),
+            Value::Int(n) => serde_json::Value::Number((*n).into()),
+            Value::Float(f) => serde_json::Number::from_f64(*f)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            Value::Bool(b) => serde_json::Value::Bool(*b),
+            Value::Null => serde_json::Value::Null,
+            Value::List(items) => {
+                serde_json::Value::Array(items.iter().map(Value::to_json).collect())
+            }
+            Value::Map(map) => {
+                let mut obj = serde_json::Map::new();
+                for (k, v) in map {
+                    obj.insert(k.clone(), v.to_json());
+                }
+                serde_json::Value::Object(obj)
+            }
+        }
+    }
+
+    pub fn from_json(j: &serde_json::Value) -> Value {
+        match j {
+            serde_json::Value::Null => Value::Null,
+            serde_json::Value::Bool(b) => Value::Bool(*b),
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Value::Int(i)
+                } else if let Some(u) = n.as_u64() {
+                    if u <= i64::MAX as u64 {
+                        Value::Int(u as i64)
+                    } else {
+                        Value::Float(u as f64)
+                    }
+                } else {
+                    Value::Float(n.as_f64().unwrap_or(0.0))
+                }
+            }
+            serde_json::Value::String(s) => Value::String(s.clone()),
+            serde_json::Value::Array(arr) => {
+                Value::List(arr.iter().map(Value::from_json).collect())
+            }
+            serde_json::Value::Object(obj) => {
+                let mut map = BTreeMap::new();
+                for (k, v) in obj {
+                    map.insert(k.clone(), Value::from_json(v));
+                }
+                Value::Map(map)
+            }
+        }
+    }
+}
+
+/// Parses human-readable byte sizes such as `"500mb"`, `"1.5gb"`, `"256kb"`, `"1024b"`, `"2tb"`.
+pub fn parse_byte_size(input: &str) -> Option<u64> {
+    let trimmed = input.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let split_idx = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(trimmed.len());
+    if split_idx == 0 || split_idx == trimmed.len() {
+        return None;
+    }
+    let num_str = &trimmed[..split_idx];
+    let unit = trimmed[split_idx..].trim();
+    let num: f64 = num_str.parse().ok()?;
+    let mult: f64 = match unit {
+        "b" | "bytes" => 1.0,
+        "k" | "kb" | "kib" => 1024.0,
+        "m" | "mb" | "mib" => 1024.0 * 1024.0,
+        "g" | "gb" | "gib" => 1024.0 * 1024.0 * 1024.0,
+        "t" | "tb" | "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    if num.is_sign_negative() {
+        return None;
+    }
+    Some((num * mult) as u64)
+}
+
+pub fn records_to_json_pretty(records: &[StreamRecord]) -> String {
+    let arr: Vec<serde_json::Value> = records
+        .iter()
+        .map(|rec| {
+            let mut obj = serde_json::Map::new();
+            for (k, v) in rec {
+                obj.insert(k.clone(), v.to_json());
+            }
+            serde_json::Value::Object(obj)
+        })
+        .collect();
+    serde_json::to_string_pretty(&arr).unwrap_or_else(|_| "[]".to_string())
+}
+
+pub fn parse_records_from_json_str(s: &str) -> Option<Vec<StreamRecord>> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Some(Vec::new());
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        return json_value_to_records(&val);
+    }
+    // Fallback: newline-delimited JSON objects (NDJSON)
+    let mut recs = Vec::new();
+    for line in trimmed.lines() {
+        let lt = line.trim();
+        if lt.is_empty() {
+            continue;
+        }
+        let val: serde_json::Value = serde_json::from_str(lt).ok()?;
+        let mut batch = json_value_to_records(&val)?;
+        recs.append(&mut batch);
+    }
+    if recs.is_empty() {
+        None
+    } else {
+        Some(recs)
+    }
+}
+
+pub fn json_value_to_records(val: &serde_json::Value) -> Option<Vec<StreamRecord>> {
+    match val {
+        serde_json::Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                match Value::from_json(item) {
+                    Value::Map(m) => out.push(m),
+                    other => {
+                        let mut rec = StreamRecord::new();
+                        rec.insert("value".to_string(), other);
+                        out.push(rec);
+                    }
+                }
+            }
+            Some(out)
+        }
+        serde_json::Value::Object(_) => {
+            if let Value::Map(m) = Value::from_json(val) {
+                Some(vec![m])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn format_records_table(records: &[StreamRecord]) -> String {
+    if records.is_empty() {
+        return "(empty)\n".to_string();
+    }
+    // Preserve deterministic column ordering (common priority fields first, then alphabetical)
+    let mut all_cols: BTreeSet<String> = BTreeSet::new();
+    for rec in records {
+        for k in rec.keys() {
+            all_cols.insert(k.clone());
+        }
+    }
+    let priority = ["pid", "name", "port", "protocol", "address", "process", "state", "memory"];
+    let mut cols: Vec<String> = Vec::new();
+    for p in priority {
+        if all_cols.remove(p) {
+            cols.push(p.to_string());
+        }
+    }
+    cols.extend(all_cols);
+
+    let mut widths: Vec<usize> = cols.iter().map(|c| c.len()).collect();
+    let mut rows: Vec<Vec<String>> = Vec::with_capacity(records.len());
+    for rec in records {
+        let mut row = Vec::with_capacity(cols.len());
+        for (idx, col) in cols.iter().enumerate() {
+            let cell = rec.get(col).map(|v| v.to_string()).unwrap_or_default();
+            if cell.len() > widths[idx] {
+                widths[idx] = cell.len();
+            }
+            row.push(cell);
+        }
+        rows.push(row);
+    }
+
+    let mut out = String::new();
+    for (idx, col) in cols.iter().enumerate() {
+        if idx > 0 {
+            out.push_str("  ");
+        }
+        out.push_str(&format!("{:<width$}", col, width = widths[idx]));
+    }
+    out.push('\n');
+
+    for (idx, w) in widths.iter().enumerate() {
+        if idx > 0 {
+            out.push_str("  ");
+        }
+        out.push_str(&"-".repeat(*w));
+    }
+    out.push('\n');
+
+    for row in rows {
+        for (idx, cell) in row.iter().enumerate() {
+            if idx > 0 {
+                out.push_str("  ");
+            }
+            out.push_str(&format!("{:<width$}", cell, width = widths[idx]));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 impl fmt::Display for Value {

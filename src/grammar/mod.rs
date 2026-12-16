@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod lexer;
 pub mod parser;
+pub mod registry;
 
 use crate::grammar::ast::Program;
 use crate::grammar::lexer::{tokenize, TokenKind};
@@ -97,13 +98,25 @@ pub fn needs_continuation(source: &str) -> bool {
 /// Canonical list of structured English keywords and multi-word idioms for REPL Tab-completion.
 pub const ENGLISH_KEYWORDS: &[&str] = &[
     "set",
+    "set config key",
+    "read config key",
+    "delete config key",
+    "list config keys",
     "to",
     "append",
     "export",
     "as",
+    "as json",
+    "as table",
+    "from json",
     "show",
+    "show open ports",
     "say",
     "print",
+    "get processes",
+    "where",
+    "select",
+    "sort by",
     "find text",
     "in",
     "ignoring case",
@@ -121,9 +134,11 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "replace text",
     "with",
     "list files",
+    "list scheduled tasks",
     "matching",
     "files matching",
     "output of running",
+    "run powershell",
     "change directory to",
     "go to",
     "show current directory",
@@ -131,7 +146,16 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "create file",
     "remove",
     "copy",
+    "to clipboard",
+    "paste from clipboard",
     "move",
+    "compress",
+    "extract",
+    "fetch json from",
+    "download",
+    "stop process on port",
+    "schedule",
+    "unschedule",
     "wait",
     "seconds",
     "milliseconds",
@@ -164,6 +188,9 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "call",
     "return",
     "load script",
+    "load module",
+    "install module",
+    "remove module",
     "on cancel or exit do",
     "install package",
     "remove package",

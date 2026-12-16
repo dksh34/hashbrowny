@@ -111,4 +111,8 @@ impl OsPlatform for MacOsPlatform {
     fn write_system_setting(&self, _domain: &str, _key: &str, _value: &str) -> Result<()> {
         bail!("Phase 3: macOS `defaults write` planned for macOS target")
     }
+
+    fn delete_system_setting(&self, _domain: &str, _key: &str) -> Result<bool> {
+        bail!("Phase 3: macOS `defaults delete` planned for macOS target")
+    }
 }

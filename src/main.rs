@@ -1,10 +1,12 @@
 //! `hsb` CLI Entrypoint (`src/main.rs`)
 
 use anyhow::{Context, Result};
-use clap::Parser as ClapParser;
+use clap::{Parser as ClapParser, Subcommand};
 use hashbrowny::engine::value::Value;
 use hashbrowny::engine::Engine;
 use hashbrowny::grammar::parse_script;
+use hashbrowny::grammar::registry::global_registry;
+use hashbrowny::pkg::{init_project, install_package, publish_package, remove_package};
 use hashbrowny::repl::run_repl;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
@@ -15,9 +17,13 @@ use std::process::ExitCode;
 #[command(
     name = "hsb",
     version,
+    args_conflicts_with_subcommands = true,
     about = "Hashbrowny (hsb): Pure Structured English Scripting Language & Interactive Shell"
 )]
 struct Cli {
+    #[command(subcommand)]
+    subcommand: Option<PkgCommand>,
+
     /// Execute an inline Hashbrowny English command string
     #[arg(short = 'c', long = "command")]
     command: Option<String>,
@@ -34,12 +40,37 @@ struct Cli {
     #[arg(long = "dump-ast")]
     dump_ast: bool,
 
+    /// Print the grammar introspection registry as JSON and exit
+    #[arg(long = "dump-registry")]
+    dump_registry: bool,
+
     /// Path to a `.hsb` script file to execute
     script: Option<PathBuf>,
 
     /// Positional arguments passed to the `.hsb` script (`ARGS`)
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     script_args: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum PkgCommand {
+    /// Initialize a new Hashbrowny module (`hashbrowny.toml` + `hashbrowny.lock`)
+    Init {
+        /// Optional module name
+        name: Option<String>,
+    },
+    /// Install a Hashbrowny module from a local path, tarball, Git URL, or manifest dependencies
+    Install {
+        /// Package name, local directory, tarball, or Git URL
+        package: Option<String>,
+    },
+    /// Remove an installed Hashbrowny module
+    Remove {
+        /// Package name to remove
+        package: String,
+    },
+    /// Package and publish the current Hashbrowny module to the local registry
+    Publish,
 }
 
 fn main() -> ExitCode {
@@ -54,6 +85,41 @@ fn main() -> ExitCode {
 
 fn try_main() -> Result<i32> {
     let cli = Cli::parse();
+
+    if cli.dump_registry {
+        println!("{}", serde_json::to_string_pretty(global_registry())?);
+        return Ok(0);
+    }
+
+    if let Some(sub) = cli.subcommand {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match sub {
+            PkgCommand::Init { name } => {
+                let manifest = init_project(&cwd, name.as_deref())?;
+                println!("Initialized Hashbrowny package at {}", manifest.display());
+            }
+            PkgCommand::Install { package } => {
+                let installed = install_package(&cwd, package.as_deref())?;
+                if installed.is_empty() {
+                    println!("No dependencies to install.");
+                } else {
+                    for pkg in installed {
+                        println!("Installed Hashbrowny module '{}'", pkg);
+                    }
+                }
+            }
+            PkgCommand::Remove { package } => {
+                remove_package(&cwd, &package)?;
+                println!("Removed Hashbrowny module '{}'", package);
+            }
+            PkgCommand::Publish => {
+                let archive = publish_package(&cwd)?;
+                println!("Published Hashbrowny module archive to {}", archive.display());
+            }
+        }
+        return Ok(0);
+    }
+
     let mut engine = Engine::new();
 
     // Populate script arguments (`ARGS` list + `ARG0`, `ARG1`, ...)

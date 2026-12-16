@@ -271,6 +271,42 @@ impl Engine {
                 self.execute_block(&program.statements)
             }
 
+            Statement::LoadModule { name } => {
+                let mod_name = self.eval_arg_single(name)?;
+                let entry_path = crate::pkg::resolve_module_entry(&self.cwd, &mod_name)?;
+                let content = fs::read_to_string(&entry_path).with_context(|| {
+                    format!(
+                        "Failed to read module '{}' entry '{}'",
+                        mod_name,
+                        entry_path.display()
+                    )
+                })?;
+                let program = parse_script(&content).with_context(|| {
+                    format!(
+                        "Syntax error in module '{}' ('{}')",
+                        mod_name,
+                        entry_path.display()
+                    )
+                })?;
+                self.execute_block(&program.statements)
+            }
+
+            Statement::SetConfigKey { key, value } => {
+                let k = self.eval_arg_single(key)?;
+                let v = self.eval_expr(value)?;
+                crate::builders::registry_store::set_config_key(self.platform.as_ref(), &k, v)?;
+                self.last_exit_code = 0;
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::DeleteConfigKey { key } => {
+                let k = self.eval_arg_single(key)?;
+                let deleted =
+                    crate::builders::registry_store::delete_config_key(self.platform.as_ref(), &k)?;
+                self.last_exit_code = if deleted { 0 } else { 1 };
+                Ok(ControlFlowSignal::None)
+            }
+
             Statement::If {
                 branches,
                 else_branch,
@@ -604,9 +640,22 @@ impl Engine {
                     matches.into_iter().map(Value::String).collect(),
                 ))
             }
-            Expr::CommandOutput(pipe) => {
-                let out = self.capture_pipeline_output(pipe)?;
-                Ok(Value::String(out))
+            Expr::CommandOutput(pipe) => self.capture_pipeline_value(pipe),
+            Expr::ReadConfigKey(key) => {
+                let k = self.eval_arg_single(key)?;
+                Ok(crate::builders::registry_store::read_config_key(
+                    self.platform.as_ref(),
+                    &k,
+                )?
+                .unwrap_or(Value::Null))
+            }
+            Expr::PasteClipboard => {
+                let text = crate::builders::clipboard::paste_from_clipboard()?;
+                Ok(Value::String(text))
+            }
+            Expr::FetchJson(url) => {
+                let u = self.eval_arg_single(url)?;
+                crate::builders::network::fetch_json(&u)
             }
             Expr::LastExitCode => Ok(Value::Int(self.last_exit_code as i64)),
             Expr::Binary { left, op, right } => {

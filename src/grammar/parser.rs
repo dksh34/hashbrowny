@@ -219,6 +219,13 @@ impl Parser {
                 let path = self.parse_expr()?;
                 Ok(Statement::LoadScript { path })
             }
+            "load" if self.peek_n_word_ci(1, "module") => {
+                self.advance(); // load
+                self.expect_word_ci("module")?;
+                self.skip_fillers();
+                let name = self.parse_expr()?;
+                Ok(Statement::LoadModule { name })
+            }
             "source" => {
                 self.advance();
                 self.skip_fillers();
@@ -288,6 +295,16 @@ impl Parser {
     fn parse_set_statement(&mut self) -> Result<Statement> {
         self.expect_word_ci("set")?;
         self.skip_fillers();
+
+        // `set config key "<path>" to <val>`
+        if self.peek_word_ci("config") && self.peek_n_word_ci(1, "key") {
+            self.advance(); // config
+            self.advance(); // key
+            let key = self.parse_expr()?;
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::SetConfigKey { key, value });
+        }
 
         // `set environment VAR to VAL`
         if self.consume_word_ci("environment") || self.consume_word_ci("env") {
@@ -650,6 +667,27 @@ impl Parser {
         }
 
         // Symbolic comparison operators
+        if let Some((op, negated, right)) = self.try_parse_comparison_tail()? {
+            let cond = Condition::Compare { left, op, right };
+            return Ok(if negated {
+                Condition::Not(Box::new(cond))
+            } else {
+                cond
+            });
+        }
+
+        if self.consume_word_ci("does") && self.consume_word_ci("not") && self.consume_word_ci("exist")
+        {
+            return Ok(Condition::Not(Box::new(Condition::PathExists {
+                kind: PathCheckKind::Any,
+                path: left,
+            })));
+        }
+
+        Ok(Condition::Truthy(left))
+    }
+
+    fn try_parse_comparison_tail(&mut self) -> Result<Option<(CompareOp, bool, Expr)>> {
         let sym_op = match self.peek().kind {
             TokenKind::EqEq => Some(CompareOp::Eq),
             TokenKind::BangEq => Some(CompareOp::NotEq),
@@ -662,70 +700,45 @@ impl Parser {
         if let Some(op) = sym_op {
             self.advance();
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare { left, op, right });
+            return Ok(Some((op, false, right)));
         }
 
-        // Natural English comparison phrases
         if self.consume_word_ci("equals") || self.consume_word_ci("equal") {
             let _ = self.consume_word_ci("to");
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare {
-                left,
-                op: CompareOp::Eq,
-                right,
-            });
+            return Ok(Some((CompareOp::Eq, false, right)));
         }
 
-        if self.consume_word_ci("does") && self.consume_word_ci("not") {
-            if self.consume_word_ci("equal") {
+        if self.peek_word_ci("does") && self.peek_n_word_ci(1, "not") {
+            if self.peek_n_word_ci(2, "equal") {
+                self.advance();
+                self.advance();
+                self.advance();
                 let right = self.parse_expr()?;
-                return Ok(Condition::Compare {
-                    left,
-                    op: CompareOp::NotEq,
-                    right,
-                });
+                return Ok(Some((CompareOp::NotEq, false, right)));
             }
-            if self.consume_word_ci("contain") {
+            if self.peek_n_word_ci(2, "contain") {
+                self.advance();
+                self.advance();
+                self.advance();
                 let right = self.parse_expr()?;
-                return Ok(Condition::Not(Box::new(Condition::Compare {
-                    left,
-                    op: CompareOp::Contains,
-                    right,
-                })));
-            }
-            if self.consume_word_ci("exist") {
-                return Ok(Condition::Not(Box::new(Condition::PathExists {
-                    kind: PathCheckKind::Any,
-                    path: left,
-                })));
+                return Ok(Some((CompareOp::Contains, true, right)));
             }
         }
 
         if self.consume_word_ci("contains") {
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare {
-                left,
-                op: CompareOp::Contains,
-                right,
-            });
+            return Ok(Some((CompareOp::Contains, false, right)));
         }
 
         if self.consume_word_ci("starts") && self.consume_word_ci("with") {
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare {
-                left,
-                op: CompareOp::StartsWith,
-                right,
-            });
+            return Ok(Some((CompareOp::StartsWith, false, right)));
         }
 
         if self.consume_word_ci("ends") && self.consume_word_ci("with") {
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare {
-                left,
-                op: CompareOp::EndsWith,
-                right,
-            });
+            return Ok(Some((CompareOp::EndsWith, false, right)));
         }
 
         if self.consume_word_ci("is") {
@@ -738,12 +751,7 @@ impl Parser {
                     op = CompareOp::Gte;
                 }
                 let right = self.parse_expr()?;
-                let c = Condition::Compare { left, op, right };
-                return Ok(if negated {
-                    Condition::Not(Box::new(c))
-                } else {
-                    c
-                });
+                return Ok(Some((op, negated, right)));
             }
             if self.consume_word_ci("less") || self.consume_word_ci("fewer") {
                 let _ = self.consume_word_ci("than");
@@ -753,29 +761,49 @@ impl Parser {
                     op = CompareOp::Lte;
                 }
                 let right = self.parse_expr()?;
-                let c = Condition::Compare { left, op, right };
-                return Ok(if negated {
-                    Condition::Not(Box::new(c))
-                } else {
-                    c
-                });
+                return Ok(Some((op, negated, right)));
             }
             if self.consume_word_ci("equal") {
                 let _ = self.consume_word_ci("to");
             }
             let right = self.parse_expr()?;
-            return Ok(Condition::Compare {
-                left,
-                op: if negated {
+            return Ok(Some((
+                if negated {
                     CompareOp::NotEq
                 } else {
                     CompareOp::Eq
                 },
+                false,
                 right,
-            });
+            )));
         }
 
-        Ok(Condition::Truthy(left))
+        Ok(None)
+    }
+
+    fn parse_where_clause_parts(&mut self) -> Result<(String, CompareOp, Expr)> {
+        self.skip_fillers();
+        let field = self.expect_ident()?;
+        let Some((op, negated, val)) = self.try_parse_comparison_tail()? else {
+            bail!(
+                "Expected comparison operator after field '{}' in 'where' clause",
+                field
+            );
+        };
+        let effective_op = if negated {
+            match op {
+                CompareOp::Eq => CompareOp::NotEq,
+                CompareOp::NotEq => CompareOp::Eq,
+                CompareOp::Gt => CompareOp::Lte,
+                CompareOp::Gte => CompareOp::Lt,
+                CompareOp::Lt => CompareOp::Gte,
+                CompareOp::Lte => CompareOp::Gt,
+                other => other,
+            }
+        } else {
+            op
+        };
+        Ok((field, effective_op, val))
     }
 
     // -------------------------------------------------------------------------
@@ -982,6 +1010,11 @@ impl Parser {
                 if self.consume_word_ci("jobs") {
                     return Ok(CommandKind::Jobs);
                 }
+                if self.peek_word_ci("open") && self.peek_n_word_ci(1, "ports") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowOpenPorts);
+                }
                 let mut values = Vec::new();
                 if !self.is_command_boundary() {
                     values.push(self.parse_expr()?);
@@ -1037,11 +1070,77 @@ impl Parser {
                 self.parse_external_fallback()
             }
 
-            // `sort lines [in reverse] [unique]`
+            // `get processes [where <field> <op> <val>]`
+            "get" if self.peek_n_word_ci(1, "processes") => {
+                self.advance();
+                self.advance();
+                let filter = if self.consume_word_ci("where") {
+                    Some(self.parse_where_clause_parts()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::GetProcesses { filter })
+            }
+
+            // `where <field> <op> <val>`
+            "where" => {
+                self.advance();
+                let (field, op, value) = self.parse_where_clause_parts()?;
+                Ok(CommandKind::WhereFilter { field, op, value })
+            }
+
+            // `select name, pid`
+            "select" => {
+                self.advance();
+                self.skip_fillers();
+                let mut fields = Vec::new();
+                while !self.is_command_boundary() {
+                    fields.push(self.expect_ident()?);
+                    if matches!(self.peek().kind, TokenKind::Comma) {
+                        self.advance();
+                    }
+                }
+                if fields.is_empty() {
+                    bail!("Expected one or more field names after 'select'");
+                }
+                Ok(CommandKind::SelectFields { fields })
+            }
+
+            // `as json` / `as table`
+            "as" if self.peek_n_word_ci(1, "json") || self.peek_n_word_ci(1, "table") => {
+                self.advance();
+                if self.consume_word_ci("json") {
+                    Ok(CommandKind::FormatAsJson)
+                } else {
+                    self.advance();
+                    Ok(CommandKind::FormatAsTable)
+                }
+            }
+
+            // `from json`
+            "from" if self.peek_n_word_ci(1, "json") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::ParseFromJson)
+            }
+
+            // `sort by <field> [in reverse]` OR `sort lines [in reverse] [unique]`
             "sort" => {
                 let saved = self.pos;
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("by") {
+                    let field = self.expect_ident()?;
+                    let mut reverse = false;
+                    if self.consume_word_ci("reverse") || self.consume_word_ci("descending") {
+                        reverse = true;
+                    } else if self.peek_word_ci("in") && self.peek_n_word_ci(1, "reverse") {
+                        self.advance();
+                        self.advance();
+                        reverse = true;
+                    }
+                    return Ok(CommandKind::SortByField { field, reverse });
+                }
                 if self.consume_word_ci("lines") || self.is_command_boundary() {
                     let mut reverse = false;
                     let mut unique = false;
@@ -1104,10 +1203,16 @@ impl Parser {
                 Ok(CommandKind::Count { mode, source })
             }
 
-            // `read [file] "app.log"`
+            // `read [config key "<path>" | [file] "app.log"]`
             "read" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("config") && self.peek_n_word_ci(1, "key") {
+                    self.advance();
+                    self.advance();
+                    let key = self.parse_expr()?;
+                    return Ok(CommandKind::ReadConfigKey { key });
+                }
                 let _ = self.consume_word_ci("file");
                 let path = self.parse_expr()?;
                 Ok(CommandKind::ReadFile { path })
@@ -1165,12 +1270,28 @@ impl Parser {
                 })
             }
 
-            // `list files [in "src"] [matching "**/*.rs"]` or `list jobs`
+            // `list [files | jobs | config keys | scheduled tasks]`
             "list" => {
                 self.advance();
                 self.skip_fillers();
                 if self.consume_word_ci("jobs") {
                     return Ok(CommandKind::Jobs);
+                }
+                if self.peek_word_ci("config") && self.peek_n_word_ci(1, "keys") {
+                    self.advance();
+                    self.advance();
+                    let mut prefix = None;
+                    if !self.is_command_boundary()
+                        && (self.consume_word_ci("under") || self.consume_word_ci("in"))
+                    {
+                        prefix = Some(self.parse_expr()?);
+                    }
+                    return Ok(CommandKind::ListConfigKeys { prefix });
+                }
+                if self.peek_word_ci("scheduled") && self.peek_n_word_ci(1, "tasks") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ListScheduledTasks);
                 }
                 let _ = self.consume_word_ci("files");
                 self.parse_list_files_tail()
@@ -1230,14 +1351,32 @@ impl Parser {
                 self.parse_external_fallback()
             }
 
-            // `remove [file | directory | package] <target>`
+            // `remove [file | directory | package | module] <target>`
             "remove" | "delete" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("config") && self.peek_n_word_ci(1, "key") {
+                    self.advance();
+                    self.advance();
+                    let key = self.parse_expr()?;
+                    // Note: delete config key runs through statement/command path cleanly
+                    return Ok(CommandKind::External {
+                        program: Expr::RawString("__hsb_delete_config_key__".to_string()),
+                        args: vec![key],
+                        shell_string: false,
+                    });
+                }
                 if self.consume_word_ci("package") {
                     let target = self.parse_arg_expr()?;
                     return Ok(CommandKind::PackageOp {
                         action: PackageAction::Remove,
+                        target,
+                    });
+                }
+                if self.consume_word_ci("module") {
+                    let target = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ModuleOp {
+                        action: ModuleAction::Remove,
                         target,
                     });
                 }
@@ -1254,15 +1393,110 @@ impl Parser {
                 Ok(CommandKind::RemovePath { path, recursive })
             }
 
-            // `copy "a" to "b"`
+            // `copy "a" to "b"` | `copy <expr> to clipboard` | `copy to clipboard`
             "copy" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("to") {
+                    self.skip_fillers();
+                    self.expect_word_ci("clipboard")?;
+                    return Ok(CommandKind::CopyToClipboard { value: None });
+                }
                 let _ = self.consume_word_ci("file");
                 let src = self.parse_arg_expr()?;
                 self.expect_word_ci("to")?;
+                self.skip_fillers();
+                if self.consume_word_ci("clipboard") {
+                    return Ok(CommandKind::CopyToClipboard { value: Some(src) });
+                }
                 let dst = self.parse_arg_expr()?;
                 Ok(CommandKind::CopyPath { src, dst })
+            }
+
+            // `paste [from clipboard]`
+            "paste" => {
+                self.advance();
+                if self.consume_word_ci("from") {
+                    self.skip_fillers();
+                    self.expect_word_ci("clipboard")?;
+                }
+                Ok(CommandKind::PasteClipboard)
+            }
+
+            // `schedule "<script.hsb>" every <N> <unit> | at "<HH:MM>" [as "<name>"]`
+            "schedule" => {
+                self.advance();
+                self.skip_fillers();
+                let script = self.parse_arg_expr()?;
+                let mut every = None;
+                let mut at_time = None;
+                if self.consume_word_ci("every") {
+                    let amount = self.parse_expr()?;
+                    let unit = self.expect_ident()?;
+                    every = Some((amount, unit));
+                } else if self.consume_word_ci("at") {
+                    at_time = Some(self.parse_arg_expr()?);
+                } else {
+                    bail!("Expected 'every <interval>' or 'at \"<HH:MM>\"' in schedule command");
+                }
+                let mut name = None;
+                if !self.is_command_boundary() && self.consume_word_ci("as") {
+                    name = Some(self.parse_arg_expr()?);
+                }
+                Ok(CommandKind::ScheduleTask {
+                    script,
+                    every,
+                    at_time,
+                    name,
+                })
+            }
+
+            // `unschedule "<name>"`
+            "unschedule" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("task");
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::UnscheduleTask { name })
+            }
+
+            // `fetch json from "<url>"`
+            "fetch" if self.peek_n_word_ci(1, "json") => {
+                self.advance();
+                self.advance();
+                self.expect_word_ci("from")?;
+                let url = self.parse_arg_expr()?;
+                Ok(CommandKind::FetchJson { url })
+            }
+
+            // `download "<url>" to "<path>"`
+            "download" => {
+                self.advance();
+                self.skip_fillers();
+                let url = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dest = self.parse_arg_expr()?;
+                Ok(CommandKind::DownloadFile { url, dest })
+            }
+
+            // `compress "<src>" to "<dest.zip|tar.gz>"`
+            "compress" => {
+                self.advance();
+                self.skip_fillers();
+                let src = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dest = self.parse_arg_expr()?;
+                Ok(CommandKind::CompressArchive { src, dest })
+            }
+
+            // `extract "<archive>" to "<dest>"`
+            "extract" => {
+                self.advance();
+                self.skip_fillers();
+                let archive = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dest = self.parse_arg_expr()?;
+                Ok(CommandKind::ExtractArchive { archive, dest })
             }
 
             // `move "a" to "b"`
@@ -1365,13 +1599,22 @@ impl Parser {
             }
 
             // OS Package & Service abstractions:
-            // `install package "htop"`
+            // `install package "htop"` | `install module "<pkg>"`
             "install" if self.peek_n_word_ci(1, "package") => {
                 self.advance();
                 self.advance();
                 let target = self.parse_arg_expr()?;
                 Ok(CommandKind::PackageOp {
                     action: PackageAction::Install,
+                    target,
+                })
+            }
+            "install" if self.peek_n_word_ci(1, "module") => {
+                self.advance();
+                self.advance();
+                let target = self.parse_arg_expr()?;
+                Ok(CommandKind::ModuleOp {
+                    action: ModuleAction::Install,
                     target,
                 })
             }
@@ -1399,6 +1642,15 @@ impl Parser {
                     action: ServiceAction::Status,
                     service,
                 })
+            }
+            // `stop process on port <N>`
+            "stop" if self.peek_n_word_ci(1, "process") => {
+                self.advance(); // stop
+                self.advance(); // process
+                self.expect_word_ci("on")?;
+                self.expect_word_ci("port")?;
+                let port = self.parse_expr()?;
+                Ok(CommandKind::StopProcessOnPort { port })
             }
             "start" | "stop" | "restart" if self.peek_n_word_ci(1, "service") => {
                 let action = match word.as_str() {
@@ -1442,6 +1694,10 @@ impl Parser {
             "run" | "execute" | "running" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("powershell") {
+                    let command = self.parse_arg_expr()?;
+                    return Ok(CommandKind::RunPowerShell { command });
+                }
                 let _ = self.consume_word_ci("command");
                 let program = self.parse_arg_expr()?;
                 let mut args = Vec::new();
@@ -1841,6 +2097,29 @@ impl Parser {
                         self.skip_fillers();
                         let pipe = self.parse_pipeline()?;
                         Ok(Expr::CommandOutput(Box::new(pipe)))
+                    }
+                    // `read config key "<path>"` in expression position
+                    "read" if self.peek_n_word_ci(1, "config") && self.peek_n_word_ci(2, "key") => {
+                        self.advance();
+                        self.advance();
+                        self.advance();
+                        let key = self.parse_expr()?;
+                        Ok(Expr::ReadConfigKey(Box::new(key)))
+                    }
+                    // `paste from clipboard` in expression position
+                    "paste" if self.peek_n_word_ci(1, "from") && self.peek_n_word_ci(2, "clipboard") => {
+                        self.advance();
+                        self.advance();
+                        self.advance();
+                        Ok(Expr::PasteClipboard)
+                    }
+                    // `fetch json from "<url>"` in expression position
+                    "fetch" if self.peek_n_word_ci(1, "json") && self.peek_n_word_ci(2, "from") => {
+                        self.advance();
+                        self.advance();
+                        self.advance();
+                        let url = self.parse_expr()?;
+                        Ok(Expr::FetchJson(Box::new(url)))
                     }
                     // `last exit code`
                     "last"

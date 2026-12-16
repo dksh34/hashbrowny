@@ -7,18 +7,24 @@
 //! - External OS binaries (spawned in a shared POSIX process group `pgid` with
 //!   `tcsetpgrp` foreground TTY handoff for interactive programs like `nvim` or `htop`).
 
+use crate::builders::scheduler::ScheduleSpec;
+use crate::builders::PowerShellOutput;
 use crate::engine::builtins::PreparedBuiltin;
 use crate::engine::jobs::JobStatus;
+use crate::engine::value::{
+    format_records_table, json_value_to_records, parse_records_from_json_str,
+    records_to_json_pretty, StreamRecord, Value,
+};
 use crate::engine::{ControlFlowSignal, Engine};
 use crate::grammar::ast::{
-    ChainOp, CommandChain, CommandKind, PackageAction, Pipeline, Redirection, ServiceAction,
-    SingleCommand,
+    ChainOp, CommandChain, CommandKind, CompareOp, ModuleAction, PackageAction, Pipeline,
+    Redirection, ServiceAction, SingleCommand,
 };
 use crate::os::{OsSignal, WaitOutcome};
 use anyhow::{Context, Result};
 use os_pipe::{pipe, PipeReader, PipeWriter};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
@@ -33,18 +39,65 @@ enum ResolvedRedirs {
     },
 }
 
+enum ObjectStageOp {
+    Where {
+        field: String,
+        op: CompareOp,
+        value: Value,
+    },
+    Select {
+        fields: Vec<String>,
+    },
+    SortBy {
+        field: String,
+        reverse: bool,
+    },
+    First {
+        count: usize,
+    },
+    Last {
+        count: usize,
+    },
+    Count,
+    AsJson,
+    AsTable,
+    FromJson,
+    CopyToClipboard,
+}
+
 enum StagePlan {
     StreamingBuiltin(PreparedBuiltin),
+    ObjectSource(Vec<StreamRecord>),
+    ObjectTransform(ObjectStageOp),
+    RawText(String),
+    Shim {
+        program: String,
+        args: Vec<String>,
+        cwd: PathBuf,
+    },
     External {
         program: String,
         args: Vec<String>,
     },
     UserFunction {
         name: String,
-        args: Vec<crate::engine::value::Value>,
+        args: Vec<Value>,
     },
-    /// Stateful shell command (`cd`, `jobs`, `fg`, `bg`, `kill job`, package/service ops)
+    /// Stateful shell command (`cd`, `jobs`, `fg`, `bg`, `kill job`, package/service/module ops)
     Stateful(CommandKind),
+}
+
+impl StagePlan {
+    fn emits_objects(&self) -> bool {
+        match self {
+            StagePlan::ObjectSource(_) => true,
+            StagePlan::ObjectTransform(op) => !matches!(
+                op,
+                ObjectStageOp::AsTable | ObjectStageOp::Count | ObjectStageOp::CopyToClipboard
+            ),
+            _ => false,
+        }
+    }
 }
 
 enum InputEndpoint {
@@ -162,6 +215,18 @@ impl Engine {
         Ok(captured)
     }
 
+    /// Captures stdout of a [`Pipeline`] as a structured [`Value`] (list/map) when the
+    /// pipeline produces structured objects, falling back to `Value::String` for text.
+    pub fn capture_pipeline_value(&mut self, pipeline: &Pipeline) -> Result<Value> {
+        let raw = self.capture_pipeline_output(pipeline)?;
+        if pipeline_returns_structured_objects(pipeline) {
+            if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(raw.trim()) {
+                return Ok(Value::from_json(&json_val));
+            }
+        }
+        Ok(Value::String(raw))
+    }
+
     /// Executes an N-stage [`Pipeline`] connected via OS-level `os_pipe::pipe()`.
     pub fn execute_pipeline(
         &mut self,
@@ -185,11 +250,15 @@ impl Engine {
 
         // Pre-resolve stage plans and redirections
         let mut plans = Vec::with_capacity(num_stages);
+        let mut prev_emits_objects = false;
         for stage in &pipeline.stages {
-            let plan = self.prepare_stage_plan(&stage.kind)?;
+            let plan = self.prepare_stage_plan(&stage.kind, prev_emits_objects)?;
+            prev_emits_objects = plan.emits_objects();
             let redir = self.resolve_redirections(&stage.redirections)?;
             plans.push((plan, redir));
         }
+
+        let tty_stdout = io::stdout().is_terminal() && capture_stdout.is_none();
 
         // Create N-1 OS pipes connecting stage `i` stdout -> stage `i+1` stdin
         let mut next_input: Option<PipeReader> = None;
@@ -217,6 +286,8 @@ impl Engine {
             } else {
                 InputEndpoint::Inherit
             };
+
+            let stdout_has_file = stdout_file.is_some();
 
             // Determine stdout endpoint
             let stdout_ep = if !is_last {
@@ -252,6 +323,55 @@ impl Engine {
                     let e = stderr_ep.into_writer();
                     let cancel = self.cancel_flag.clone();
                     let handle = thread::spawn(move || prepared.execute(r, w, e, cancel));
+                    worker_threads.push(handle);
+                }
+
+                StagePlan::ObjectSource(records) => {
+                    let mut w = stdout_ep.into_writer();
+                    let format_table = is_last && !stdout_has_file && tty_stdout;
+                    let handle = thread::spawn(move || {
+                        let rendered = if format_table {
+                            format_records_table(&records)
+                        } else {
+                            format!("{}\n", records_to_json_pretty(&records))
+                        };
+                        let _ = w.write_all(rendered.as_bytes());
+                        let _ = w.flush();
+                        0
+                    });
+                    worker_threads.push(handle);
+                }
+
+                StagePlan::ObjectTransform(op) => {
+                    let r = stdin_ep.into_reader();
+                    let w = stdout_ep.into_writer();
+                    let e = stderr_ep.into_writer();
+                    let format_table_default = is_last && !stdout_has_file && tty_stdout;
+                    let handle = thread::spawn(move || {
+                        execute_object_transform(op, r, w, e, format_table_default)
+                    });
+                    worker_threads.push(handle);
+                }
+
+                StagePlan::RawText(text) => {
+                    let mut w = stdout_ep.into_writer();
+                    let handle = thread::spawn(move || {
+                        if !text.is_empty() {
+                            let _ = writeln!(w, "{}", text);
+                            let _ = w.flush();
+                        }
+                        0
+                    });
+                    worker_threads.push(handle);
+                }
+
+                StagePlan::Shim { program, args, cwd } => {
+                    let r = stdin_ep.into_reader();
+                    let w = stdout_ep.into_writer();
+                    let e = stderr_ep.into_writer();
+                    let handle = thread::spawn(move || {
+                        crate::builders::shims::execute_shim(&program, &args, &cwd, r, w, e)
+                    });
                     worker_threads.push(handle);
                 }
 
@@ -322,6 +442,16 @@ impl Engine {
                                     pipeline_pgid = pid;
                                 }
                             }
+                            #[cfg(not(unix))]
+                            {
+                                if pipeline_pgid == 0 {
+                                    pipeline_pgid = pid;
+                                }
+                            }
+                            let _ = self
+                                .platform
+                                .process_manager()
+                                .register_child_in_job(pipeline_pgid, pid);
                             // Drop `Child` handle WITHOUT closing or waiting so our OS `ProcessManager`
                             // (`waitpid` with `WUNTRACED`) owns job waiting & `Ctrl+Z` suspension!
                             std::mem::forget(child);
@@ -462,21 +592,25 @@ impl Engine {
             | CommandKind::Background { .. }
             | CommandKind::KillJob { .. }
             | CommandKind::PackageOp { .. }
+            | CommandKind::ModuleOp { .. }
             | CommandKind::ServiceOp { .. }
+            | CommandKind::StopProcessOnPort { .. }
+            | CommandKind::UnscheduleTask { .. }
+            | CommandKind::DownloadFile { .. }
+            | CommandKind::CompressArchive { .. }
+            | CommandKind::ExtractArchive { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
                 shell_string: false,
                 ..
-            } => {
-                if let crate::grammar::ast::Expr::BareWord(w) | crate::grammar::ast::Expr::Var(w) =
-                    program
-                {
+            } => match program {
+                crate::grammar::ast::Expr::RawString(s) if s == "__hsb_delete_config_key__" => true,
+                crate::grammar::ast::Expr::BareWord(w) | crate::grammar::ast::Expr::Var(w) => {
                     self.functions.contains_key(w)
-                } else {
-                    false
                 }
-            }
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -681,6 +815,73 @@ impl Engine {
                 }
             }
 
+            CommandKind::ModuleOp { action, target } => {
+                let spec = self.eval_arg_single(target)?;
+                match action {
+                    ModuleAction::Install => {
+                        let installed = crate::pkg::install_package(&self.cwd, Some(&spec))?;
+                        for name in installed {
+                            let _ = writeln!(stdout, "Installed Hashbrowny module '{}'", name);
+                        }
+                        Ok(0)
+                    }
+                    ModuleAction::Remove => {
+                        crate::pkg::remove_package(&self.cwd, &spec)?;
+                        let _ = writeln!(stdout, "Removed Hashbrowny module '{}'", spec);
+                        Ok(0)
+                    }
+                }
+            }
+
+            CommandKind::StopProcessOnPort { port } => {
+                let p = self.eval_expr(port)?.as_int()?;
+                if !(1..=65535).contains(&p) {
+                    anyhow::bail!("Invalid port number {}", p);
+                }
+                let killed = crate::builders::network::stop_process_on_port(
+                    p as u16,
+                    self.platform.process_manager(),
+                )?;
+                let _ = writeln!(stdout, "Stopped process(es) {:?} on port {}", killed, p);
+                Ok(0)
+            }
+
+            CommandKind::UnscheduleTask { name } => {
+                let n = self.eval_arg_single(name)?;
+                let removed = crate::builders::scheduler::unschedule_task(&n)?;
+                if removed {
+                    let _ = writeln!(stdout, "Unscheduled task '{}'", n);
+                    Ok(0)
+                } else {
+                    let _ = writeln!(stderr, "hsb: scheduled task '{}' not found", n);
+                    Ok(1)
+                }
+            }
+
+            CommandKind::DownloadFile { url, dest } => {
+                let u = self.eval_arg_single(url)?;
+                let d = self.resolve_path_expr(dest)?;
+                let bytes = crate::builders::network::download_file(&u, &d)?;
+                let _ = writeln!(stdout, "Downloaded {} bytes to {}", bytes, d.display());
+                Ok(0)
+            }
+
+            CommandKind::CompressArchive { src, dest } => {
+                let s = self.resolve_path_expr(src)?;
+                let d = self.resolve_path_expr(dest)?;
+                crate::builders::archive::compress_path(&s, &d)?;
+                let _ = writeln!(stdout, "Compressed '{}' -> '{}'", s.display(), d.display());
+                Ok(0)
+            }
+
+            CommandKind::ExtractArchive { archive, dest } => {
+                let a = self.resolve_path_expr(archive)?;
+                let d = self.resolve_path_expr(dest)?;
+                let files = crate::builders::archive::extract_archive(&a, &d)?;
+                let _ = writeln!(stdout, "Extracted {} file(s) into '{}'", files.len(), d.display());
+                Ok(0)
+            }
+
             CommandKind::ServiceOp { action, service } => {
                 let svc = self.eval_arg_single(service)?;
                 match action {
@@ -715,6 +916,17 @@ impl Engine {
                 shell_string: false,
             } => {
                 let prog_name = self.eval_arg_single(program)?;
+                if prog_name == "__hsb_delete_config_key__" {
+                    if let Some(key_expr) = args.first() {
+                        let k = self.eval_arg_single(key_expr)?;
+                        let deleted = crate::builders::registry_store::delete_config_key(
+                            self.platform.as_ref(),
+                            &k,
+                        )?;
+                        return Ok(if deleted { 0 } else { 1 });
+                    }
+                    return Ok(1);
+                }
                 if self.functions.contains_key(&prog_name) {
                     let mut eval_args = Vec::with_capacity(args.len());
                     for a in args {
@@ -729,7 +941,11 @@ impl Engine {
         }
     }
 
-    fn prepare_stage_plan(&mut self, kind: &CommandKind) -> Result<StagePlan> {
+    fn prepare_stage_plan(
+        &mut self,
+        kind: &CommandKind,
+        prev_emits_objects: bool,
+    ) -> Result<StagePlan> {
         match kind {
             CommandKind::Show { values } => {
                 let mut parts = Vec::with_capacity(values.len());
@@ -771,6 +987,9 @@ impl Engine {
             CommandKind::UniqueLines => Ok(StagePlan::StreamingBuiltin(PreparedBuiltin::UniqueLines)),
 
             CommandKind::Count { mode, source } => {
+                if prev_emits_objects && source.is_none() {
+                    return Ok(StagePlan::ObjectTransform(ObjectStageOp::Count));
+                }
                 let src = match source {
                     Some(s) => Some(self.resolve_path_expr(s)?),
                     None => None,
@@ -790,6 +1009,11 @@ impl Engine {
 
             CommandKind::FirstLines { count, source } => {
                 let n = self.eval_expr(count)?.as_int()?.max(0) as usize;
+                if prev_emits_objects && source.is_none() {
+                    return Ok(StagePlan::ObjectTransform(ObjectStageOp::First {
+                        count: n,
+                    }));
+                }
                 let src = match source {
                     Some(s) => Some(self.resolve_path_expr(s)?),
                     None => None,
@@ -802,6 +1026,11 @@ impl Engine {
 
             CommandKind::LastLines { count, source } => {
                 let n = self.eval_expr(count)?.as_int()?.max(0) as usize;
+                if prev_emits_objects && source.is_none() {
+                    return Ok(StagePlan::ObjectTransform(ObjectStageOp::Last {
+                        count: n,
+                    }));
+                }
                 let src = match source {
                     Some(s) => Some(self.resolve_path_expr(s)?),
                     None => None,
@@ -922,6 +1151,179 @@ impl Engine {
                 })
             }
 
+            CommandKind::GetProcesses { filter } => {
+                let procs = self.platform.process_manager().list_processes()?;
+                let mut records: Vec<StreamRecord> = procs
+                    .into_iter()
+                    .map(|p| {
+                        let mut rec = StreamRecord::new();
+                        rec.insert("pid".to_string(), Value::Int(p.pid as i64));
+                        rec.insert("name".to_string(), Value::String(p.name));
+                        rec.insert("state".to_string(), Value::String(p.state));
+                        rec.insert("memory".to_string(), Value::Int(p.memory_bytes as i64));
+                        if let Some(pg) = p.pgid {
+                            rec.insert("pgid".to_string(), Value::Int(pg as i64));
+                        }
+                        rec
+                    })
+                    .collect();
+
+                if let Some((field, op, val_expr)) = filter {
+                    let target_val = self.eval_expr(val_expr)?;
+                    records.retain(|rec| {
+                        rec.get(field)
+                            .is_some_and(|fv| fv.compare(*op, &target_val))
+                    });
+                }
+                Ok(StagePlan::ObjectSource(records))
+            }
+
+            CommandKind::WhereFilter { field, op, value } => {
+                let target_val = self.eval_expr(value)?;
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::Where {
+                    field: field.clone(),
+                    op: *op,
+                    value: target_val,
+                }))
+            }
+
+            CommandKind::SelectFields { fields } => {
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::Select {
+                    fields: fields.clone(),
+                }))
+            }
+
+            CommandKind::SortByField { field, reverse } => {
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::SortBy {
+                    field: field.clone(),
+                    reverse: *reverse,
+                }))
+            }
+
+            CommandKind::FormatAsJson => Ok(StagePlan::ObjectTransform(ObjectStageOp::AsJson)),
+            CommandKind::FormatAsTable => Ok(StagePlan::ObjectTransform(ObjectStageOp::AsTable)),
+            CommandKind::ParseFromJson => Ok(StagePlan::ObjectTransform(ObjectStageOp::FromJson)),
+
+            CommandKind::RunPowerShell { command } => {
+                let cmd_str = self.eval_arg_single(command)?;
+                match crate::builders::run_powershell(&cmd_str)? {
+                    PowerShellOutput::Records(recs) => Ok(StagePlan::ObjectSource(recs)),
+                    PowerShellOutput::Value(v) => match v {
+                        Value::List(items) => {
+                            let mut recs = Vec::new();
+                            for item in items {
+                                match item {
+                                    Value::Map(m) => recs.push(m),
+                                    other => {
+                                        let mut r = StreamRecord::new();
+                                        r.insert("value".to_string(), other);
+                                        recs.push(r);
+                                    }
+                                }
+                            }
+                            Ok(StagePlan::ObjectSource(recs))
+                        }
+                        Value::Map(m) => Ok(StagePlan::ObjectSource(vec![m])),
+                        other => Ok(StagePlan::RawText(other.to_string())),
+                    },
+                    PowerShellOutput::Text(t) => Ok(StagePlan::RawText(t)),
+                }
+            }
+
+            CommandKind::ReadConfigKey { key } => {
+                let k = self.eval_arg_single(key)?;
+                let val = crate::builders::registry_store::read_config_key(
+                    self.platform.as_ref(),
+                    &k,
+                )?;
+                Ok(StagePlan::RawText(
+                    val.map(|v| v.to_string()).unwrap_or_default(),
+                ))
+            }
+
+            CommandKind::ListConfigKeys { prefix } => {
+                let pref = match prefix {
+                    Some(p) => Some(self.eval_arg_single(p)?),
+                    None => None,
+                };
+                let recs = crate::builders::registry_store::list_config_keys(pref.as_deref())?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::ScheduleTask {
+                script,
+                every,
+                at_time,
+                name,
+            } => {
+                let script_path = self.resolve_path_expr(script)?;
+                let spec = if let Some((amt_expr, unit)) = every {
+                    let amt = self.eval_expr(amt_expr)?.as_int()?.max(1) as u64;
+                    ScheduleSpec::Every {
+                        amount: amt,
+                        unit: unit.clone(),
+                    }
+                } else if let Some(t_expr) = at_time {
+                    ScheduleSpec::At {
+                        time_hhmm: self.eval_arg_single(t_expr)?,
+                    }
+                } else {
+                    anyhow::bail!("Missing schedule interval or time");
+                };
+                let task_name = match name {
+                    Some(n) => Some(self.eval_arg_single(n)?),
+                    None => None,
+                };
+                let rec = crate::builders::scheduler::schedule_task(
+                    &script_path,
+                    &spec,
+                    task_name.as_deref(),
+                )?;
+                Ok(StagePlan::ObjectSource(vec![rec]))
+            }
+
+            CommandKind::ListScheduledTasks => {
+                let recs = crate::builders::scheduler::list_scheduled_tasks()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::CopyToClipboard { value } => match value {
+                Some(expr) => {
+                    let text = match self.eval_expr(expr)? {
+                        Value::List(items) if items.iter().all(|v| matches!(v, Value::Map(_))) => {
+                            let arr: Vec<serde_json::Value> =
+                                items.iter().map(Value::to_json).collect();
+                            serde_json::to_string_pretty(&arr).unwrap_or_default()
+                        }
+                        other => other.to_string(),
+                    };
+                    crate::builders::clipboard::copy_to_clipboard(&text)?;
+                    Ok(StagePlan::RawText(String::new()))
+                }
+                None => Ok(StagePlan::ObjectTransform(ObjectStageOp::CopyToClipboard)),
+            },
+
+            CommandKind::PasteClipboard => {
+                let text = crate::builders::clipboard::paste_from_clipboard()?;
+                Ok(StagePlan::RawText(text))
+            }
+
+            CommandKind::ShowOpenPorts => {
+                let recs = crate::builders::network::list_open_ports()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::FetchJson { url } => {
+                let u = self.eval_arg_single(url)?;
+                let val = crate::builders::network::fetch_json(&u)?;
+                let jval = val.to_json();
+                if let Some(recs) = json_value_to_records(&jval) {
+                    Ok(StagePlan::ObjectSource(recs))
+                } else {
+                    Ok(StagePlan::RawText(val.to_string()))
+                }
+            }
+
             CommandKind::External {
                 program,
                 args,
@@ -965,6 +1367,15 @@ impl Engine {
                 for arg in args {
                     expanded_args.extend(self.eval_arg_words(arg)?);
                 }
+
+                if !*shell_string && crate::builders::shims::should_use_shim(&prog_str) {
+                    return Ok(StagePlan::Shim {
+                        program: prog_str,
+                        args: expanded_args,
+                        cwd: self.cwd.clone(),
+                    });
+                }
+
                 Ok(StagePlan::External {
                     program: prog_str,
                     args: expanded_args,
@@ -1098,6 +1509,132 @@ impl Engine {
             ControlFlowSignal::Break | ControlFlowSignal::Continue => Ok(0),
         }
     }
+}
+
+fn execute_object_transform(
+    op: ObjectStageOp,
+    mut stdin: Box<dyn Read + Send>,
+    mut stdout: Box<dyn Write + Send>,
+    mut stderr: Box<dyn Write + Send>,
+    format_table_default: bool,
+) -> i32 {
+    let mut raw = String::new();
+    if let Err(e) = stdin.read_to_string(&mut raw) {
+        let _ = writeln!(stderr, "hsb: failed to read pipeline input: {}", e);
+        return 1;
+    }
+
+    if matches!(op, ObjectStageOp::CopyToClipboard) {
+        let trimmed = raw.trim_end_matches(&['\r', '\n'][..]);
+        return match crate::builders::clipboard::copy_to_clipboard(trimmed) {
+            Ok(_) => 0,
+            Err(e) => {
+                let _ = writeln!(stderr, "hsb: clipboard error: {}", e);
+                1
+            }
+        };
+    }
+
+    let mut records = match parse_records_from_json_str(&raw) {
+        Some(r) => r,
+        None => {
+            let _ = writeln!(
+                stderr,
+                "hsb: expected structured JSON object stream from upstream stage"
+            );
+            return 1;
+        }
+    };
+
+    match op {
+        ObjectStageOp::Where { field, op, value } => {
+            records.retain(|rec| {
+                rec.get(&field)
+                    .is_some_and(|fv| fv.compare(op, &value))
+            });
+        }
+        ObjectStageOp::Select { fields } => {
+            for rec in &mut records {
+                let mut projected = StreamRecord::new();
+                for f in &fields {
+                    if let Some(val) = rec.get(f) {
+                        projected.insert(f.clone(), val.clone());
+                    }
+                }
+                *rec = projected;
+            }
+        }
+        ObjectStageOp::SortBy { field, reverse } => {
+            records.sort_by(|a, b| {
+                let va = a.get(&field).unwrap_or(&Value::Null);
+                let vb = b.get(&field).unwrap_or(&Value::Null);
+                if let (Some(na), Some(nb)) = (va.as_comparable_number(), vb.as_comparable_number())
+                {
+                    na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal)
+                } else {
+                    va.to_string().cmp(&vb.to_string())
+                }
+            });
+            if reverse {
+                records.reverse();
+            }
+        }
+        ObjectStageOp::First { count } => {
+            records.truncate(count);
+        }
+        ObjectStageOp::Last { count } => {
+            let len = records.len();
+            if len > count {
+                records.drain(0..(len - count));
+            }
+        }
+        ObjectStageOp::Count => {
+            let _ = writeln!(stdout, "{}", records.len());
+            let _ = stdout.flush();
+            return 0;
+        }
+        ObjectStageOp::AsJson => {
+            let _ = writeln!(stdout, "{}", records_to_json_pretty(&records));
+            let _ = stdout.flush();
+            return 0;
+        }
+        ObjectStageOp::AsTable => {
+            let _ = write!(stdout, "{}", format_records_table(&records));
+            let _ = stdout.flush();
+            return 0;
+        }
+        ObjectStageOp::FromJson => {}
+        ObjectStageOp::CopyToClipboard => unreachable!(),
+    }
+
+    let rendered = if format_table_default {
+        format_records_table(&records)
+    } else {
+        format!("{}\n", records_to_json_pretty(&records))
+    };
+    let _ = stdout.write_all(rendered.as_bytes());
+    let _ = stdout.flush();
+    0
+}
+
+fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
+    let Some(last) = pipeline.stages.last() else {
+        return false;
+    };
+    matches!(
+        last.kind,
+        CommandKind::GetProcesses { .. }
+            | CommandKind::ShowOpenPorts
+            | CommandKind::ListScheduledTasks
+            | CommandKind::ListConfigKeys { .. }
+            | CommandKind::FetchJson { .. }
+            | CommandKind::ParseFromJson
+            | CommandKind::WhereFilter { .. }
+            | CommandKind::SelectFields { .. }
+            | CommandKind::SortByField { .. }
+            | CommandKind::FormatAsJson
+            | CommandKind::RunPowerShell { .. }
+    )
 }
 
 fn split_command_words(s: &str) -> Vec<String> {

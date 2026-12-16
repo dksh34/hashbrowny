@@ -25,6 +25,7 @@ use nix::unistd::{getpgrp, getpid, setpgid, tcsetpgrp, Pid};
 pub struct PosixProcessManager {
     shell_pid: u32,
     shell_pgid: AtomicU32,
+    #[cfg_attr(not(unix), allow(dead_code))]
     interactive_tty: AtomicBool,
 }
 
@@ -219,11 +220,13 @@ impl ProcessManager for PosixProcessManager {
                             let rest: Vec<&str> = stat[r + 1..].split_whitespace().collect();
                             let state = rest.first().copied().unwrap_or("?").to_string();
                             let pgid = rest.get(2).and_then(|s| s.parse::<u32>().ok());
+                            let memory_bytes = read_proc_vm_rss_bytes(&entry.path());
                             out.push(ProcessInfo {
                                 pid,
                                 pgid,
                                 name,
                                 state,
+                                memory_bytes,
                             });
                         }
                     }
@@ -430,4 +433,28 @@ impl OsPlatform for LinuxPlatform {
         }
         Ok(())
     }
+
+    fn delete_system_setting(&self, domain: &str, key: &str) -> Result<bool> {
+        let status = Command::new("gsettings")
+            .args(["reset", domain, key])
+            .status();
+        Ok(matches!(status, Ok(s) if s.success()))
+    }
+}
+
+fn read_proc_vm_rss_bytes(proc_dir: &Path) -> u64 {
+    let status_path = proc_dir.join("status");
+    let Ok(content) = fs::read_to_string(status_path) else {
+        return 0;
+    };
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            if let Some(kb_str) = rest.split_whitespace().next() {
+                if let Ok(kb) = kb_str.parse::<u64>() {
+                    return kb.saturating_mul(1024);
+                }
+            }
+        }
+    }
+    0
 }

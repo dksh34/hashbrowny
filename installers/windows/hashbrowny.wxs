@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX v4 / v3 compatible MSI Installer Configuration for Hashbrowny (hsb.exe) -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Hashbrowny"
+    Manufacturer="Hashbrowny Systems Engineering"
+    Version="0.1.0.0"
+    UpgradeCode="E4D6B821-7C12-4F55-9A3B-5B1E9C2A4D01"
+    Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Hashbrowny is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Hashbrowny">
+        <Directory Id="BinDir" Name="bin" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Hashbrowny" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="BinDir">
+      <Component Id="HsbExecutable" Guid="B8A1F332-44C0-4A98-8E5D-1D2C3E4F5A6B">
+        <File Id="HsbExe" Source="..\..\target\x86_64-pc-windows-msvc\release\hsb.exe" KeyPath="yes" />
+
+        <!-- Add bin directory to System PATH -->
+        <Environment
+          Id="PATH"
+          Name="PATH"
+          Value="[BinDir]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="yes" />
+
+        <!-- Associate .hsb script extension with Hashbrowny -->
+        <ProgId Id="Hashbrowny.Script" Description="Hashbrowny Structured English Script">
+          <Extension Id="hsb" ContentType="text/x-hashbrowny">
+            <Verb Id="open" Command="Run with Hashbrowny" TargetFile="HsbExe" Argument='"%1" %*' />
+          </Extension>
+        </ProgId>
+      </Component>
+
+      <!-- Start Menu Shortcut launching hsb inside Windows Terminal (fallback to hsb.exe via wt.exe) -->
+      <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="C9D2E443-55D1-4B09-9F6E-2E3D4F5A6B7C">
+        <Shortcut
+          Id="HashbrownyTerminalShortcut"
+          Name="Hashbrowny Shell"
+          Description="Launch the Hashbrowny (hsb) Structured English Interactive Shell in Windows Terminal"
+          Target="[System64Folder]cmd.exe"
+          Arguments='/c start "" wt.exe "[BinDir]hsb.exe" || start "" "[BinDir]hsb.exe"'
+          WorkingDirectory="PersonalFolder" />
+        <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Hashbrowny\Installer" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature" Title="Hashbrowny Core &amp; CLI" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+</Wix>

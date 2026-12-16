@@ -32,6 +32,19 @@ pub enum Statement {
     LoadScript {
         path: Expr,
     },
+    /// `load module "http-helpers"`
+    LoadModule {
+        name: Expr,
+    },
+    /// `set config key "app/theme" to "dark"`
+    SetConfigKey {
+        key: Expr,
+        value: Expr,
+    },
+    /// `delete config key "app/theme"`
+    DeleteConfigKey {
+        key: Expr,
+    },
     /// `if <cond> ... else if <cond> ... else ... end`
     If {
         branches: Vec<(Condition, Vec<Statement>)>,
@@ -213,6 +226,93 @@ pub enum CommandKind {
         action: ServiceAction,
         service: Expr,
     },
+    /// Phase 2 Structured Object Pipeline & Universal Builder verbs:
+    /// `get processes [where <field> <op> <val>]`
+    GetProcesses {
+        filter: Option<(String, CompareOp, Expr)>,
+    },
+    /// `where <field> <op> <val>`
+    WhereFilter {
+        field: String,
+        op: CompareOp,
+        value: Expr,
+    },
+    /// `select name, pid`
+    SelectFields {
+        fields: Vec<String>,
+    },
+    /// `sort by <field> [in reverse]`
+    SortByField {
+        field: String,
+        reverse: bool,
+    },
+    /// `as json`
+    FormatAsJson,
+    /// `as table`
+    FormatAsTable,
+    /// `from json`
+    ParseFromJson,
+    /// `run powershell "<cmd>"`
+    RunPowerShell {
+        command: Expr,
+    },
+    /// `read config key "<path>"`
+    ReadConfigKey {
+        key: Expr,
+    },
+    /// `list config keys [under "<prefix>"]`
+    ListConfigKeys {
+        prefix: Option<Expr>,
+    },
+    /// `schedule "<script.hsb>" every <N> <unit> | at "<HH:MM>" [as "<name>"]`
+    ScheduleTask {
+        script: Expr,
+        every: Option<(Expr, String)>,
+        at_time: Option<Expr>,
+        name: Option<Expr>,
+    },
+    /// `list scheduled tasks`
+    ListScheduledTasks,
+    /// `unschedule "<name>"`
+    UnscheduleTask {
+        name: Expr,
+    },
+    /// `copy <expr> to clipboard` (or piped `copy to clipboard`)
+    CopyToClipboard {
+        value: Option<Expr>,
+    },
+    /// `paste from clipboard`
+    PasteClipboard,
+    /// `show open ports`
+    ShowOpenPorts,
+    /// `stop process on port <N>`
+    StopProcessOnPort {
+        port: Expr,
+    },
+    /// `fetch json from "<url>"`
+    FetchJson {
+        url: Expr,
+    },
+    /// `download "<url>" to "<path>"`
+    DownloadFile {
+        url: Expr,
+        dest: Expr,
+    },
+    /// `compress "<src>" to "<dest.zip|tar.gz>"`
+    CompressArchive {
+        src: Expr,
+        dest: Expr,
+    },
+    /// `extract "<archive>" to "<dest>"`
+    ExtractArchive {
+        archive: Expr,
+        dest: Expr,
+    },
+    /// `install module "<pkg>"` / `remove module "<pkg>"`
+    ModuleOp {
+        action: ModuleAction,
+        target: Expr,
+    },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,
@@ -241,6 +341,12 @@ pub enum ServiceAction {
     Start,
     Stop,
     Restart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleAction {
+    Install,
+    Remove,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -318,6 +424,12 @@ pub enum Expr {
     },
     /// `output of running "..."` or `output of <pipeline>`
     CommandOutput(Box<Pipeline>),
+    /// `read config key "<path>"`
+    ReadConfigKey(Box<Expr>),
+    /// `paste from clipboard`
+    PasteClipboard,
+    /// `fetch json from "<url>"`
+    FetchJson(Box<Expr>),
     /// `last exit code`
     LastExitCode,
     Binary {

@@ -9,6 +9,7 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 
+use crate::engine::value::Value;
 use anyhow::Result;
 use std::collections::BTreeMap;
 
@@ -28,6 +29,7 @@ pub struct ProcessInfo {
     pub pgid: Option<u32>,
     pub name: String,
     pub state: String,
+    pub memory_bytes: u64,
 }
 
 /// Wait outcome for foreground or polled child processes / process groups.
@@ -47,14 +49,14 @@ pub struct ServiceStatus {
     pub state_description: String,
 }
 
-/// Optional structured object representation for Phase 2+ object pipelines
-/// (e.g., Windows PowerShell object streams or macOS plist/defaults objects)
-/// while remaining 100% compatible with POSIX byte/line streams in Phase 1.
+/// Structured object representation for Phase 2+ object pipelines
+/// (PowerShell object streams, `get processes`, `show open ports`, JSON APIs)
+/// while remaining 100% compatible with POSIX byte/line streams.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamObject {
     Bytes(Vec<u8>),
     TextLine(String),
-    Record(BTreeMap<String, String>),
+    Record(BTreeMap<String, Value>),
 }
 
 /// Abstracts process group creation, signal delivery, and foreground TTY handoff.
@@ -88,6 +90,11 @@ pub trait ProcessManager: Send + Sync {
 
     /// Lists running OS processes (used by structured English process queries).
     fn list_processes(&self) -> Result<Vec<ProcessInfo>>;
+
+    /// Registers a spawned child PID into a platform job/process group (used by Windows Job Objects).
+    fn register_child_in_job(&self, _job_key: u32, _pid: u32) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Cross-platform logical signals.
@@ -147,15 +154,18 @@ pub trait OsPlatform: Send + Sync {
         true
     }
     fn supports_structured_object_pipeline(&self) -> bool {
-        false
+        true
     }
     fn process_manager(&self) -> &dyn ProcessManager;
     fn package_manager(&self) -> &dyn PackageManager;
     fn service_manager(&self) -> &dyn ServiceManager;
 
-    /// Hook for Phase 2 Windows Registry / Phase 3 macOS `defaults` key-value configuration.
+    /// Hook for Windows Registry / macOS `defaults` / Linux settings key-value configuration.
     fn read_system_setting(&self, domain: &str, key: &str) -> Result<Option<String>>;
     fn write_system_setting(&self, domain: &str, key: &str, value: &str) -> Result<()>;
+    fn delete_system_setting(&self, _domain: &str, _key: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Constructs the active host OS platform implementation.
