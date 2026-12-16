@@ -6,3 +6,4 @@ pub mod grammar;
 pub mod os;
 pub mod pkg;
 pub mod repl;
+pub mod tui;
