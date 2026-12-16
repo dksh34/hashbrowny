@@ -2,9 +2,12 @@
 
 **Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming and PowerShell-style structured object pipelines.
 
-## Highlights (Phase 1 + Phase 2 + Phase 3)
+## Highlights (Phase 1 + Phase 2 + Phase 3 + Phase 4)
 
 - **Pure Structured English**: `please set x to 10`, `find text "error" in "app.log" then sort lines saving output to "out.txt"`.
+- **VS Code-Style Predictive Studio CLI (Phase 4)**:
+  - `hsb --studio` (or `--ui`) launches the pure-Rust `ratatui` Studio IDE with `Ctrl+P` Fuzzy Command Palette, `<placeholder>` `Tab`/`Shift+Tab` tab-stops, dimmed inline Ghost-Text IntelliSense (`Right`/`Tab`), context-aware completions (`FilePath`, `ConfigKey`, `ModuleName`, variables), real-time syntax highlighting, live cross-OS footer hints, and clean TTY handoff for interactive tools (`nvim`, `htop`).
+  - Pressing `Ctrl+P` inside the standard `hsb >` REPL toggles seamlessly into Studio mode mid-session without losing shell state.
 - **Dual-Lane Streaming & Object Pipelines**:
   - Real OS-level `os_pipe` byte/line streams (`read file`, `find text`, `sort lines`, `first/last N lines`, external binaries).
   - Cross-OS structured object queries: `get processes where memory is greater than 500mb then select name, pid`, `show open ports then sort by port`, `spotlight search "config" in "src"`, `where`, `select`, `sort by`, `as json`, `as table`, `from json`.
@@ -24,8 +27,11 @@
 ## Building & Running
 
 ```bash
-# Launch interactive `hsb >` shell
+# Launch standard interactive `hsb >` shell (press Ctrl+P anytime for Studio Palette)
 cargo run
+
+# Launch VS Code-style Predictive Studio CLI directly
+cargo run -- --studio
 
 # Run a `.hsb` script
 cargo run -- examples/showcase.hsb
