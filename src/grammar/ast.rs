@@ -313,6 +313,34 @@ pub enum CommandKind {
         action: ModuleAction,
         target: Expr,
     },
+    /// Phase 3 Cross-OS Desktop & macOS-Inspired Builders:
+    /// `notify "<title>" with "<message>"`
+    Notify {
+        title: Expr,
+        message: Expr,
+    },
+    /// `spotlight search "<query>" [in "<dir>"]`
+    SpotlightSearch {
+        query: Expr,
+        directory: Option<Expr>,
+    },
+    /// `open app "<name>"`
+    OpenApp {
+        name: Expr,
+    },
+    /// `open url "<url>"`
+    OpenUrl {
+        url: Expr,
+    },
+    /// `keep awake for <N> [seconds|milliseconds|minutes]`
+    KeepAwakeFor {
+        duration: Expr,
+        unit: String,
+    },
+    /// `keep awake while running "<cmd>"`
+    KeepAwakeWhile {
+        command: Expr,
+    },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,

@@ -599,6 +599,11 @@ impl Engine {
             | CommandKind::DownloadFile { .. }
             | CommandKind::CompressArchive { .. }
             | CommandKind::ExtractArchive { .. }
+            | CommandKind::Notify { .. }
+            | CommandKind::OpenApp { .. }
+            | CommandKind::OpenUrl { .. }
+            | CommandKind::KeepAwakeFor { .. }
+            | CommandKind::KeepAwakeWhile { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -880,6 +885,46 @@ impl Engine {
                 let files = crate::builders::archive::extract_archive(&a, &d)?;
                 let _ = writeln!(stdout, "Extracted {} file(s) into '{}'", files.len(), d.display());
                 Ok(0)
+            }
+
+            CommandKind::Notify { title, message } => {
+                let t = self.eval_arg_single(title)?;
+                let m = self.eval_arg_single(message)?;
+                crate::builders::desktop::send_notification(&t, &m)?;
+                Ok(0)
+            }
+
+            CommandKind::OpenApp { name } => {
+                let app = self.eval_arg_single(name)?;
+                crate::builders::desktop::open_app(&app)?;
+                Ok(0)
+            }
+
+            CommandKind::OpenUrl { url } => {
+                let u = self.eval_arg_single(url)?;
+                crate::builders::desktop::open_url(&u)?;
+                Ok(0)
+            }
+
+            CommandKind::KeepAwakeFor { duration, unit } => {
+                let val = self.eval_expr(duration)?.as_int()?.max(0) as u64;
+                let u = unit.to_ascii_lowercase();
+                let dur = if u.starts_with("ms") || u.starts_with("millisecond") {
+                    Duration::from_millis(val)
+                } else if u.starts_with("min") {
+                    Duration::from_secs(val * 60)
+                } else if u.starts_with("hour") {
+                    Duration::from_secs(val * 3600)
+                } else {
+                    Duration::from_secs(val)
+                };
+                crate::builders::desktop::keep_awake_for(dur)?;
+                Ok(0)
+            }
+
+            CommandKind::KeepAwakeWhile { command } => {
+                let cmd = self.eval_arg_single(command)?;
+                crate::builders::desktop::keep_awake_while_running(&cmd)
             }
 
             CommandKind::ServiceOp { action, service } => {
@@ -1313,6 +1358,16 @@ impl Engine {
                 Ok(StagePlan::ObjectSource(recs))
             }
 
+            CommandKind::SpotlightSearch { query, directory } => {
+                let q = self.eval_arg_single(query)?;
+                let dir = match directory {
+                    Some(d) => Some(self.resolve_path_expr(d)?),
+                    None => None,
+                };
+                let recs = crate::builders::desktop::spotlight_search(&q, dir.as_deref())?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
             CommandKind::FetchJson { url } => {
                 let u = self.eval_arg_single(url)?;
                 let val = crate::builders::network::fetch_json(&u)?;
@@ -1625,6 +1680,7 @@ fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
         last.kind,
         CommandKind::GetProcesses { .. }
             | CommandKind::ShowOpenPorts
+            | CommandKind::SpotlightSearch { .. }
             | CommandKind::ListScheduledTasks
             | CommandKind::ListConfigKeys { .. }
             | CommandKind::FetchJson { .. }

@@ -1499,6 +1499,72 @@ impl Parser {
                 Ok(CommandKind::ExtractArchive { archive, dest })
             }
 
+            // `notify "<title>" with "<message>"`
+            "notify" => {
+                self.advance();
+                self.skip_fillers();
+                let title = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("with");
+                let message = if self.is_command_boundary() {
+                    Expr::RawString(String::new())
+                } else {
+                    self.parse_arg_expr()?
+                };
+                Ok(CommandKind::Notify { title, message })
+            }
+
+            // `spotlight [search] "<query>" [in "<dir>"]`
+            "spotlight" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("search");
+                let _ = self.consume_word_ci("for");
+                let query = self.parse_arg_expr()?;
+                let mut directory = None;
+                if !self.is_command_boundary()
+                    && (self.peek_word_ci("in") || self.peek_word_ci("inside"))
+                    && !self.is_in_background_clause()
+                {
+                    self.advance();
+                    self.skip_fillers();
+                    directory = Some(self.parse_arg_expr()?);
+                }
+                Ok(CommandKind::SpotlightSearch { query, directory })
+            }
+
+            // `open app "<name>"` | `open url "<url>"` (falls back to `open` binary/shim otherwise)
+            "open" if self.peek_n_word_ci(1, "app") || self.peek_n_word_ci(1, "url") => {
+                self.advance();
+                if self.consume_word_ci("app") {
+                    let name = self.parse_arg_expr()?;
+                    Ok(CommandKind::OpenApp { name })
+                } else {
+                    self.advance();
+                    let url = self.parse_arg_expr()?;
+                    Ok(CommandKind::OpenUrl { url })
+                }
+            }
+
+            // `keep awake for <N> [seconds|milliseconds|minutes]` | `keep awake while [running] "<cmd>"`
+            "keep" if self.peek_n_word_ci(1, "awake") => {
+                self.advance();
+                self.advance();
+                if self.consume_word_ci("while") {
+                    let _ = self.consume_word_ci("running");
+                    let command = self.parse_arg_expr()?;
+                    Ok(CommandKind::KeepAwakeWhile { command })
+                } else {
+                    let _ = self.consume_word_ci("for");
+                    let duration = self.parse_expr()?;
+                    let unit = if !self.is_command_boundary() {
+                        self.expect_ident()?
+                    } else {
+                        "seconds".to_string()
+                    };
+                    Ok(CommandKind::KeepAwakeFor { duration, unit })
+                }
+            }
+
             // `move "a" to "b"`
             "move" | "rename" => {
                 self.advance();

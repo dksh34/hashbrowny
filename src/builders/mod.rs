@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod clipboard;
+pub mod desktop;
 pub mod network;
 pub mod registry_store;
 pub mod scheduler;

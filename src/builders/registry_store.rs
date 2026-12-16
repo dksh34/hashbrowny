@@ -35,6 +35,26 @@ fn use_native_winreg() -> bool {
     cfg!(windows) && override_store_path().is_none()
 }
 
+fn use_macos_defaults_for_path(path: &str) -> Option<(String, String)> {
+    if !cfg!(target_os = "macos") || override_store_path().is_some() {
+        return None;
+    }
+    let clean = path.strip_prefix("defaults:").unwrap_or(path);
+    let is_defaults_domain = path.starts_with("defaults:")
+        || clean.starts_with("com.apple.")
+        || clean.starts_with("NSGlobalDomain");
+    if !is_defaults_domain {
+        return None;
+    }
+    let norm = clean.replace('\\', "/");
+    if let Some((dom, key)) = norm.rsplit_once('/') {
+        if !dom.is_empty() && !key.is_empty() {
+            return Some((dom.to_string(), key.to_string()));
+        }
+    }
+    None
+}
+
 fn split_domain_and_value_name(path: &str) -> (String, String) {
     let normalized = path.replace('/', "\\");
     if let Some((dom, key)) = normalized.rsplit_once('\\') {
@@ -83,6 +103,9 @@ pub fn set_config_key(platform: &dyn OsPlatform, path: &str, value: Value) -> Re
         let (domain, key) = split_domain_and_value_name(path);
         return platform.write_system_setting(&domain, &key, &value.to_string());
     }
+    if let Some((domain, key)) = use_macos_defaults_for_path(path) {
+        return platform.write_system_setting(&domain, &key, &value.to_string());
+    }
     let mut map = load_store_map()?;
     let norm_key = path.replace('\\', "/");
     map.insert(norm_key, value.to_json());
@@ -96,6 +119,11 @@ pub fn read_config_key(platform: &dyn OsPlatform, path: &str) -> Result<Option<V
             .read_system_setting(&domain, &key)?
             .map(Value::String));
     }
+    if let Some((domain, key)) = use_macos_defaults_for_path(path) {
+        return Ok(platform
+            .read_system_setting(&domain, &key)?
+            .map(Value::String));
+    }
     let map = load_store_map()?;
     let norm_key = path.replace('\\', "/");
     Ok(map.get(&norm_key).map(Value::from_json))
@@ -104,6 +132,9 @@ pub fn read_config_key(platform: &dyn OsPlatform, path: &str) -> Result<Option<V
 pub fn delete_config_key(platform: &dyn OsPlatform, path: &str) -> Result<bool> {
     if use_native_winreg() {
         let (domain, key) = split_domain_and_value_name(path);
+        return platform.delete_system_setting(&domain, &key);
+    }
+    if let Some((domain, key)) = use_macos_defaults_for_path(path) {
         return platform.delete_system_setting(&domain, &key);
     }
     let mut map = load_store_map()?;
