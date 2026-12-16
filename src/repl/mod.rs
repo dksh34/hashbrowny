@@ -18,10 +18,31 @@ use rustyline::highlight::Highlighter;
 use rustyline::hint::Hinter;
 use rustyline::history::DefaultHistory;
 use rustyline::validate::Validator;
-use rustyline::{CompletionType, Config, Context, Editor, Helper};
+use rustyline::{
+    Cmd, CompletionType, ConditionalEventHandler, Config, Context, Editor, Event, EventContext,
+    EventHandler, Helper, KeyEvent, RepeatCount,
+};
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+
+struct CtrlPStudioHandler {
+    requested: Arc<AtomicBool>,
+}
+
+impl ConditionalEventHandler for CtrlPStudioHandler {
+    fn handle(
+        &self,
+        _evt: &Event,
+        _n: RepeatCount,
+        _positive: bool,
+        _ctx: &EventContext<'_>,
+    ) -> Option<Cmd> {
+        self.requested.store(true, Ordering::SeqCst);
+        Some(Cmd::Interrupt)
+    }
+}
 
 pub struct HashbrownyHelper {
     file_completer: FilenameCompleter,
@@ -176,6 +197,14 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
     let mut rl: Editor<HashbrownyHelper, DefaultHistory> = Editor::with_config(config)?;
     rl.set_helper(Some(HashbrownyHelper::new(dynamic_symbols.clone())));
 
+    let studio_requested = Arc::new(AtomicBool::new(false));
+    rl.bind_sequence(
+        Event::from(KeyEvent::ctrl('p')),
+        EventHandler::Conditional(Box::new(CtrlPStudioHandler {
+            requested: studio_requested.clone(),
+        })),
+    );
+
     let hist_path = history_file_path();
     let _ = rl.load_history(&hist_path);
 
@@ -184,7 +213,7 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
         env!("CARGO_PKG_VERSION"),
         engine.platform.name()
     );
-    println!("Type structured English commands (e.g. \x1b[36mset x to 10\x1b[0m, \x1b[36mlist files\x1b[0m) or \x1b[36mexit\x1b[0m to quit.");
+    println!("Type structured English commands (e.g. \x1b[36mset x to 10\x1b[0m, \x1b[36mlist files\x1b[0m), press \x1b[36mCtrl+P\x1b[0m for Studio Palette, or \x1b[36mexit\x1b[0m to quit.");
 
     let mut buffer = String::new();
 
@@ -251,6 +280,14 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
             }
 
             Err(ReadlineError::Interrupted) => {
+                if studio_requested.swap(false, Ordering::SeqCst) {
+                    buffer.clear();
+                    engine.clear_cancel();
+                    if let Err(err) = crate::tui::run_studio(engine, true) {
+                        eprintln!("\x1b[1;31mhsb studio error:\x1b[0m {}", err);
+                    }
+                    continue;
+                }
                 // Ctrl+C at prompt: clear multi-line buffer, fire `on cancel` trap if defined, never kill shell!
                 buffer.clear();
                 engine.clear_cancel();

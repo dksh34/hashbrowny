@@ -8,6 +8,7 @@ use hashbrowny::grammar::parse_script;
 use hashbrowny::grammar::registry::global_registry;
 use hashbrowny::pkg::{init_project, install_package, publish_package, remove_package};
 use hashbrowny::repl::run_repl;
+use hashbrowny::tui::run_studio;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
@@ -31,6 +32,10 @@ struct Cli {
     /// Force interactive `hsb >` REPL mode
     #[arg(short = 'i', long = "interactive")]
     interactive: bool,
+
+    /// Launch VS Code-style Predictive Studio CLI (`Ctrl+P` Command Palette & Ghost-Text IntelliSense)
+    #[arg(long = "studio", visible_alias = "ui")]
+    studio: bool,
 
     /// Validate `.hsb` syntax without executing
     #[arg(long = "check")]
@@ -172,8 +177,14 @@ fn try_main() -> Result<i32> {
         return Ok(code);
     }
 
-    // Mode 3: No arguments — launch interactive REPL if attached to a TTY (or `-i`),
+    // Mode 3: No arguments — launch Studio if `--studio`/`--ui`, standard REPL on TTY (or `-i`),
     // otherwise execute piped stdin script!
+    if cli.studio {
+        engine.set_interactive(true)?;
+        engine.install_signal_handlers()?;
+        return run_studio(&mut engine, false);
+    }
+
     if cli.interactive || io::stdin().is_terminal() {
         return run_repl(&mut engine);
     }
