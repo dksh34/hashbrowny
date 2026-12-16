@@ -1,0 +1,60 @@
+[package]
+name = "hashbrowny"
+version = "0.1.0"
+edition = "2021"
+authors = ["Hashbrowny Systems Engineering"]
+description = "Hashbrowny (hsb): A cross-platform scripting language and interactive shell written in pure structured English"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+default-run = "hsb"
+
+[lib]
+name = "hashbrowny"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hsb"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+dirs = "5.0"
+glob = "0.3"
+libc = "0.2"
+os_pipe = "1.2"
+regex = "1.11"
+rustyline = { version = "14.0", features = ["derive"] }
+signal-hook = "0.3"
+walkdir = "2.5"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.29", features = ["process", "signal", "term", "fs"] }
+
+[dev-dependencies]
+tempfile = "3.13"
+
+# Debian (.deb) packaging metadata (compatible with `cargo deb`)
+[package.metadata.deb]
+name = "hashbrowny"
+maintainer = "Hashbrowny Systems Engineering <maintainers@hashbrowny.sh>"
+copyright = "2026, Hashbrowny Systems Engineering"
+extended-description = """\
+Hashbrowny (hsb) is a cross-platform scripting language and interactive shell \
+written in pure structured English with full POSIX streaming pipeline support."""
+section = "shells"
+priority = "optional"
+assets = [
+    ["target/release/hsb", "usr/local/bin/hsb", "755"],
+    ["installers/linux/hashbrowny.desktop", "usr/share/applications/hashbrowny.desktop", "644"],
+    ["installers/linux/hashbrowny.svg", "usr/share/icons/hicolor/scalable/apps/hashbrowny.svg", "644"],
+]
+
+# RPM (.rpm) packaging metadata (compatible with `cargo generate-rpm`)
+[package.metadata.generate-rpm]
+name = "hashbrowny"
+assets = [
+    { source = "target/release/hsb", dest = "/usr/local/bin/hsb", mode = "0755" },
+    { source = "installers/linux/hashbrowny.desktop", dest = "/usr/share/applications/hashbrowny.desktop", mode = "0644" },
+    { source = "installers/linux/hashbrowny.svg", dest = "/usr/share/icons/hicolor/scalable/apps/hashbrowny.svg", mode = "0644" },
+]

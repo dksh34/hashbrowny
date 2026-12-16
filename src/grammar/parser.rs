@@ -1,0 +1,1879 @@
+//! Recursive-Descent Structured English Parser (`src/grammar/parser.rs`)
+//!
+//! Parses Hashbrowny `.hsb` scripts and interactive lines into an [`Program`] AST.
+//! Gracefully skips optional English filler articles/politeness words (`the`, `a`,
+//! `an`, `please`) in natural grammatical slots without colliding with variable names.
+
+use crate::grammar::ast::*;
+use crate::grammar::lexer::{is_filler_word, Token, TokenKind};
+use anyhow::{anyhow, bail, Result};
+
+fn is_non_noun_follower(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "to"
+            | "as"
+            | "equals"
+            | "equal"
+            | "is"
+            | "does"
+            | "contains"
+            | "starts"
+            | "ends"
+            | "exists"
+            | "plus"
+            | "minus"
+            | "multiplied"
+            | "divided"
+            | "modulo"
+            | "and"
+            | "or"
+            | "then"
+            | "do"
+            | "end"
+            | "else"
+    )
+}
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Self { tokens, pos: 0 }
+    }
+
+    pub fn parse_program(&mut self) -> Result<Program> {
+        let statements = self.parse_block_until(&[])?;
+        self.skip_newlines();
+        if !self.is_eof() {
+            let tok = self.peek();
+            bail!(
+                "Unexpected token {:?} at line {}, col {}",
+                tok.kind,
+                tok.line,
+                tok.col
+            );
+        }
+        Ok(Program { statements })
+    }
+
+    fn peek(&self) -> &Token {
+        self.tokens
+            .get(self.pos)
+            .unwrap_or_else(|| self.tokens.last().expect("tokens always ends with Eof"))
+    }
+
+    fn peek_n(&self, offset: usize) -> &Token {
+        self.tokens
+            .get(self.pos + offset)
+            .unwrap_or_else(|| self.tokens.last().expect("tokens always ends with Eof"))
+    }
+
+    fn advance(&mut self) -> Token {
+        let tok = self.peek().clone();
+        if self.pos + 1 < self.tokens.len() {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn is_eof(&self) -> bool {
+        matches!(self.peek().kind, TokenKind::Eof)
+    }
+
+    fn is_stmt_end(&self) -> bool {
+        matches!(self.peek().kind, TokenKind::Newline | TokenKind::Eof)
+    }
+
+    fn skip_newlines(&mut self) {
+        while matches!(self.peek().kind, TokenKind::Newline) {
+            self.advance();
+        }
+    }
+
+    /// Skips optional filler words (`the`, `a`, `an`, `please`) only when they precede
+    /// a noun/verb word rather than standing as a variable before an operator or clause keyword.
+    fn skip_fillers(&mut self) {
+        while let TokenKind::Word(w) = &self.peek().kind {
+            if !is_filler_word(w) {
+                break;
+            }
+            // Must be followed by another word that is not a binary/comparison/terminator keyword
+            let can_skip = match &self.peek_n(1).kind {
+                TokenKind::Word(next) => !is_non_noun_follower(next),
+                _ => false,
+            };
+            if can_skip {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Checks whether the current token (ignoring leading fillers at `offset`) matches a keyword.
+    fn peek_word_ci(&self, expected: &str) -> bool {
+        match &self.peek().kind {
+            TokenKind::Word(w) => w.eq_ignore_ascii_case(expected),
+            _ => false,
+        }
+    }
+
+    fn peek_n_word_ci(&self, offset: usize, expected: &str) -> bool {
+        match &self.peek_n(offset).kind {
+            TokenKind::Word(w) => w.eq_ignore_ascii_case(expected),
+            _ => false,
+        }
+    }
+
+    fn consume_word_ci(&mut self, expected: &str) -> bool {
+        if self.peek_word_ci(expected) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_word_ci(&mut self, expected: &str) -> Result<()> {
+        self.skip_fillers();
+        if self.consume_word_ci(expected) {
+            Ok(())
+        } else {
+            let t = self.peek();
+            bail!(
+                "Expected '{}' but found {:?} at line {}, col {}",
+                expected,
+                t.kind,
+                t.line,
+                t.col
+            );
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<String> {
+        let t = self.peek().clone();
+        match t.kind {
+            TokenKind::Word(w) => {
+                self.advance();
+                Ok(w)
+            }
+            _ => bail!(
+                "Expected identifier at line {}, col {}, found {:?}",
+                t.line,
+                t.col,
+                t.kind
+            ),
+        }
+    }
+
+    /// Parses statements until EOF or one of `terminators` (case-insensitive words like `"end"`, `"else"`).
+    fn parse_block_until(&mut self, terminators: &[&str]) -> Result<Vec<Statement>> {
+        let mut stmts = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.is_eof() {
+                break;
+            }
+
+            // Check block terminators (allow optional leading `please`? No, terminators like `end`, `else`, `on` appear directly)
+            if let TokenKind::Word(w) = &self.peek().kind {
+                let lower = w.to_ascii_lowercase();
+                if terminators.iter().any(|term| *term == lower) {
+                    break;
+                }
+                // Special multi-word terminator `on error` inside `try` blocks
+                if lower == "on"
+                    && self.peek_n_word_ci(1, "error")
+                    && terminators.contains(&"on_error")
+                {
+                    break;
+                }
+            }
+
+            stmts.push(self.parse_statement()?);
+        }
+        Ok(stmts)
+    }
+
+    pub fn parse_statement(&mut self) -> Result<Statement> {
+        self.skip_fillers();
+        let tok = self.peek().clone();
+        let word = match &tok.kind {
+            TokenKind::Word(w) => w.to_ascii_lowercase(),
+            _ => return Ok(Statement::CommandChain(self.parse_command_chain()?)),
+        };
+
+        match word.as_str() {
+            "set" => self.parse_set_statement(),
+            "append" => self.parse_append_statement(),
+            "export" => self.parse_export_statement(),
+            "load" if self.peek_n_word_ci(1, "script") || self.peek_n_word_ci(1, "the") => {
+                self.advance(); // load
+                self.skip_fillers();
+                self.expect_word_ci("script")?;
+                self.skip_fillers();
+                let path = self.parse_expr()?;
+                Ok(Statement::LoadScript { path })
+            }
+            "source" => {
+                self.advance();
+                self.skip_fillers();
+                let path = self.parse_expr()?;
+                Ok(Statement::LoadScript { path })
+            }
+            "if" => self.parse_if_statement(),
+            "for" => self.parse_for_each_statement(),
+            "while" => self.parse_while_statement(),
+            "repeat" => self.parse_repeat_statement(),
+            "try" => self.parse_try_statement(),
+            "define" | "function" => self.parse_define_function(),
+            "on" if self.is_signal_trap_start() => self.parse_on_signal(),
+            "return" => {
+                self.advance();
+                if self.is_stmt_end() {
+                    Ok(Statement::Return(None))
+                } else {
+                    self.skip_fillers();
+                    Ok(Statement::Return(Some(self.parse_expr()?)))
+                }
+            }
+            "exit" => {
+                self.advance();
+                if self.is_stmt_end() {
+                    Ok(Statement::Exit(None))
+                } else {
+                    let _ = self.consume_word_ci("with");
+                    self.skip_fillers();
+                    let _ = self.consume_word_ci("code");
+                    self.skip_fillers();
+                    Ok(Statement::Exit(Some(self.parse_expr()?)))
+                }
+            }
+            "break" => {
+                self.advance();
+                Ok(Statement::Break)
+            }
+            "continue" => {
+                self.advance();
+                Ok(Statement::Continue)
+            }
+            _ => Ok(Statement::CommandChain(self.parse_command_chain()?)),
+        }
+    }
+
+    fn is_signal_trap_start(&self) -> bool {
+        // `on cancel ...`, `on exit ...`, `on interrupt ...`
+        if !self.peek_word_ci("on") {
+            return false;
+        }
+        matches!(
+            &self.peek_n(1).kind,
+            TokenKind::Word(w)
+                if w.eq_ignore_ascii_case("cancel")
+                    || w.eq_ignore_ascii_case("exit")
+                    || w.eq_ignore_ascii_case("interrupt")
+        )
+    }
+
+    /// Parses:
+    /// - `set x to 10`
+    /// - `set environment FOO to "bar"`
+    /// - `set item 0 of items to "val"`
+    /// - `set key "host" in config to "127.0.0.1"`
+    /// - `set items[0] to "val"`
+    fn parse_set_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("set")?;
+        self.skip_fillers();
+
+        // `set environment VAR to VAL`
+        if self.consume_word_ci("environment") || self.consume_word_ci("env") {
+            let _ = self.consume_word_ci("variable");
+            let name = self.expect_ident()?;
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::ExportEnv { name, value });
+        }
+
+        // `set item <idx> of <target> to <val>`
+        if self.consume_word_ci("item") {
+            let index = self.parse_expr()?;
+            if !self.consume_word_ci("of") && !self.consume_word_ci("in") {
+                bail!("Expected 'of' or 'in' after item index in 'set item'");
+            }
+            self.skip_fillers();
+            let target = self.expect_ident()?;
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::SetIndex {
+                target,
+                index,
+                value,
+            });
+        }
+
+        // `set key <k> in/of <target> to <val>`
+        if self.consume_word_ci("key") {
+            let index = self.parse_expr()?;
+            if !self.consume_word_ci("in") && !self.consume_word_ci("of") {
+                bail!("Expected 'in' or 'of' after key in 'set key'");
+            }
+            self.skip_fillers();
+            let target = self.expect_ident()?;
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::SetIndex {
+                target,
+                index,
+                value,
+            });
+        }
+
+        // Allow variable names (even if named after non-reserved words; skip `the` before variable name already done)
+        let _ = self.consume_word_ci("variable");
+        let name = self.expect_ident()?;
+
+        // Check `set arr[idx] to val`
+        if matches!(self.peek().kind, TokenKind::LBracket) {
+            self.advance();
+            let index = self.parse_expr()?;
+            if !matches!(self.peek().kind, TokenKind::RBracket) {
+                bail!("Expected ']' in indexed assignment");
+            }
+            self.advance();
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::SetIndex {
+                target: name,
+                index,
+                value,
+            });
+        }
+
+        if !self.consume_word_ci("to") && !self.consume_word_ci("as") {
+            let t = self.peek();
+            bail!(
+                "Expected 'to' in set statement at line {}, col {}, found {:?}",
+                t.line,
+                t.col,
+                t.kind
+            );
+        }
+        let value = self.parse_expr()?;
+        Ok(Statement::SetVar { name, value })
+    }
+
+    fn parse_append_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("append")?;
+        let value = self.parse_expr()?;
+        self.expect_word_ci("to")?;
+        self.skip_fillers();
+        let target = self.expect_ident()?;
+        Ok(Statement::AppendList { target, value })
+    }
+
+    fn parse_export_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("export")?;
+        self.skip_fillers();
+        let _ = self.consume_word_ci("environment");
+        let _ = self.consume_word_ci("variable");
+        let name = self.expect_ident()?;
+        if !self.consume_word_ci("as") && !self.consume_word_ci("to") {
+            bail!("Expected 'as' or 'to' after variable name in 'export'");
+        }
+        let value = self.parse_expr()?;
+        Ok(Statement::ExportEnv { name, value })
+    }
+
+    fn parse_if_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("if")?;
+        let first_cond = self.parse_condition()?;
+        let _ = self.consume_word_ci("then");
+        let _ = self.consume_word_ci("do");
+
+        let first_body = self.parse_block_until(&["else", "end"])?;
+        let mut branches = vec![(first_cond, first_body)];
+        let mut else_branch = None;
+
+        while self.consume_word_ci("else") {
+            if self.consume_word_ci("if") {
+                let cond = self.parse_condition()?;
+                let _ = self.consume_word_ci("then");
+                let _ = self.consume_word_ci("do");
+                let body = self.parse_block_until(&["else", "end"])?;
+                branches.push((cond, body));
+            } else {
+                let _ = self.consume_word_ci("do");
+                let body = self.parse_block_until(&["end"])?;
+                else_branch = Some(body);
+                break;
+            }
+        }
+
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("if");
+        Ok(Statement::If {
+            branches,
+            else_branch,
+        })
+    }
+
+    fn parse_for_each_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("for")?;
+        let _ = self.consume_word_ci("each");
+        self.skip_fillers();
+        let first_var = self.expect_ident()?;
+        let (key_var, item_var) = if matches!(self.peek().kind, TokenKind::Comma) {
+            self.advance();
+            let val_var = self.expect_ident()?;
+            (Some(first_var), val_var)
+        } else {
+            (None, first_var)
+        };
+        self.expect_word_ci("in")?;
+        let iterable = self.parse_expr()?;
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("for");
+        Ok(Statement::ForEach {
+            key_var,
+            item_var,
+            iterable,
+            body,
+        })
+    }
+
+    fn parse_while_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("while")?;
+        let condition = self.parse_condition()?;
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("while");
+        Ok(Statement::While { condition, body })
+    }
+
+    fn parse_repeat_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("repeat")?;
+        let count = self.parse_expr()?;
+        let _ = self.consume_word_ci("times");
+        let _ = self.consume_word_ci("time");
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("repeat");
+        Ok(Statement::Repeat { count, body })
+    }
+
+    fn parse_try_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("try")?;
+        let _ = self.consume_word_ci("do");
+        let try_body = self.parse_block_until(&["on_error", "end"])?;
+        let mut error_var = None;
+        let mut catch_body = Vec::new();
+        if self.consume_word_ci("on") {
+            self.expect_word_ci("error")?;
+            if self.consume_word_ci("as") || self.consume_word_ci("with") {
+                error_var = Some(self.expect_ident()?);
+            }
+            let _ = self.consume_word_ci("do");
+            catch_body = self.parse_block_until(&["end"])?;
+        }
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("try");
+        Ok(Statement::TryCatch {
+            try_body,
+            error_var,
+            catch_body,
+        })
+    }
+
+    fn parse_define_function(&mut self) -> Result<Statement> {
+        if self.consume_word_ci("define") {
+            self.skip_fillers();
+            let _ = self.consume_word_ci("function");
+            let _ = self.consume_word_ci("command");
+        } else {
+            self.expect_word_ci("function")?;
+        }
+        let name = self.expect_ident()?;
+        let mut params = Vec::new();
+        if self.consume_word_ci("with") || self.consume_word_ci("taking") {
+            let _ = self.consume_word_ci("parameters");
+            let _ = self.consume_word_ci("arguments");
+            loop {
+                params.push(self.expect_ident()?);
+                if matches!(self.peek().kind, TokenKind::Comma) {
+                    self.advance();
+                } else if self.consume_word_ci("and") {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+        } else if matches!(self.peek().kind, TokenKind::LParen) {
+            self.advance();
+            while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                params.push(self.expect_ident()?);
+                if matches!(self.peek().kind, TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            if matches!(self.peek().kind, TokenKind::RParen) {
+                self.advance();
+            }
+        }
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("define");
+        let _ = self.consume_word_ci("function");
+        Ok(Statement::DefineFunction { name, params, body })
+    }
+
+    fn parse_on_signal(&mut self) -> Result<Statement> {
+        self.expect_word_ci("on")?;
+        let mut events = Vec::new();
+        loop {
+            if self.consume_word_ci("cancel") || self.consume_word_ci("interrupt") {
+                if !events.contains(&TrapEvent::Cancel) {
+                    events.push(TrapEvent::Cancel);
+                }
+            } else if self.consume_word_ci("exit") {
+                if !events.contains(&TrapEvent::Exit) {
+                    events.push(TrapEvent::Exit);
+                }
+            } else {
+                let t = self.peek();
+                bail!(
+                    "Expected 'cancel' or 'exit' in signal trap at line {}, col {}",
+                    t.line,
+                    t.col
+                );
+            }
+            if !self.consume_word_ci("or") && !self.consume_word_ci("and") {
+                break;
+            }
+        }
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        Ok(Statement::OnSignal { events, body })
+    }
+
+    // -------------------------------------------------------------------------
+    // Conditions (`if`, `while`)
+    // -------------------------------------------------------------------------
+
+    pub fn parse_condition(&mut self) -> Result<Condition> {
+        self.parse_or_condition()
+    }
+
+    fn parse_or_condition(&mut self) -> Result<Condition> {
+        let mut left = self.parse_and_condition()?;
+        while self.peek_word_ci("or") && !self.is_chain_or_if_that_fails() {
+            self.advance();
+            let right = self.parse_and_condition()?;
+            left = Condition::Or(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_and_condition(&mut self) -> Result<Condition> {
+        let mut left = self.parse_not_condition()?;
+        while self.peek_word_ci("and") && !self.is_chain_and_if_that_succeeds() {
+            self.advance();
+            let right = self.parse_not_condition()?;
+            left = Condition::And(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_not_condition(&mut self) -> Result<Condition> {
+        self.skip_fillers();
+        if self.consume_word_ci("not") {
+            let inner = self.parse_not_condition()?;
+            return Ok(Condition::Not(Box::new(inner)));
+        }
+        self.parse_primary_condition()
+    }
+
+    fn parse_primary_condition(&mut self) -> Result<Condition> {
+        self.skip_fillers();
+
+        // `file "foo" exists` / `directory "bar" exists` / `path "baz" exists`
+        if (self.peek_word_ci("file")
+            || self.peek_word_ci("directory")
+            || self.peek_word_ci("folder")
+            || self.peek_word_ci("path"))
+            && !self.peek_n_word_ci(1, "equals")
+            && !self.peek_n_word_ci(1, "is")
+        {
+            let saved = self.pos;
+            let kw = self.expect_ident()?.to_ascii_lowercase();
+            let kind = match kw.as_str() {
+                "file" => PathCheckKind::File,
+                "directory" | "folder" => PathCheckKind::Directory,
+                _ => PathCheckKind::Any,
+            };
+            if let Ok(path) = self.parse_expr() {
+                if self.consume_word_ci("exists") {
+                    return Ok(Condition::PathExists { kind, path });
+                }
+                if self.consume_word_ci("does")
+                    && self.consume_word_ci("not")
+                    && self.consume_word_ci("exist")
+                {
+                    return Ok(Condition::Not(Box::new(Condition::PathExists {
+                        kind,
+                        path,
+                    })));
+                }
+            }
+            self.pos = saved;
+        }
+
+        let left = self.parse_expr()?;
+
+        // `<expr> exists`
+        if self.consume_word_ci("exists") {
+            return Ok(Condition::PathExists {
+                kind: PathCheckKind::Any,
+                path: left,
+            });
+        }
+
+        // Symbolic comparison operators
+        let sym_op = match self.peek().kind {
+            TokenKind::EqEq => Some(CompareOp::Eq),
+            TokenKind::BangEq => Some(CompareOp::NotEq),
+            TokenKind::Gt => Some(CompareOp::Gt),
+            TokenKind::GtEq => Some(CompareOp::Gte),
+            TokenKind::Lt => Some(CompareOp::Lt),
+            TokenKind::LtEq => Some(CompareOp::Lte),
+            _ => None,
+        };
+        if let Some(op) = sym_op {
+            self.advance();
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare { left, op, right });
+        }
+
+        // Natural English comparison phrases
+        if self.consume_word_ci("equals") || self.consume_word_ci("equal") {
+            let _ = self.consume_word_ci("to");
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare {
+                left,
+                op: CompareOp::Eq,
+                right,
+            });
+        }
+
+        if self.consume_word_ci("does") && self.consume_word_ci("not") {
+            if self.consume_word_ci("equal") {
+                let right = self.parse_expr()?;
+                return Ok(Condition::Compare {
+                    left,
+                    op: CompareOp::NotEq,
+                    right,
+                });
+            }
+            if self.consume_word_ci("contain") {
+                let right = self.parse_expr()?;
+                return Ok(Condition::Not(Box::new(Condition::Compare {
+                    left,
+                    op: CompareOp::Contains,
+                    right,
+                })));
+            }
+            if self.consume_word_ci("exist") {
+                return Ok(Condition::Not(Box::new(Condition::PathExists {
+                    kind: PathCheckKind::Any,
+                    path: left,
+                })));
+            }
+        }
+
+        if self.consume_word_ci("contains") {
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare {
+                left,
+                op: CompareOp::Contains,
+                right,
+            });
+        }
+
+        if self.consume_word_ci("starts") && self.consume_word_ci("with") {
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare {
+                left,
+                op: CompareOp::StartsWith,
+                right,
+            });
+        }
+
+        if self.consume_word_ci("ends") && self.consume_word_ci("with") {
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare {
+                left,
+                op: CompareOp::EndsWith,
+                right,
+            });
+        }
+
+        if self.consume_word_ci("is") {
+            let negated = self.consume_word_ci("not");
+            if self.consume_word_ci("greater") || self.consume_word_ci("more") {
+                let _ = self.consume_word_ci("than");
+                let mut op = CompareOp::Gt;
+                if self.consume_word_ci("or") && self.consume_word_ci("equal") {
+                    let _ = self.consume_word_ci("to");
+                    op = CompareOp::Gte;
+                }
+                let right = self.parse_expr()?;
+                let c = Condition::Compare { left, op, right };
+                return Ok(if negated {
+                    Condition::Not(Box::new(c))
+                } else {
+                    c
+                });
+            }
+            if self.consume_word_ci("less") || self.consume_word_ci("fewer") {
+                let _ = self.consume_word_ci("than");
+                let mut op = CompareOp::Lt;
+                if self.consume_word_ci("or") && self.consume_word_ci("equal") {
+                    let _ = self.consume_word_ci("to");
+                    op = CompareOp::Lte;
+                }
+                let right = self.parse_expr()?;
+                let c = Condition::Compare { left, op, right };
+                return Ok(if negated {
+                    Condition::Not(Box::new(c))
+                } else {
+                    c
+                });
+            }
+            if self.consume_word_ci("equal") {
+                let _ = self.consume_word_ci("to");
+            }
+            let right = self.parse_expr()?;
+            return Ok(Condition::Compare {
+                left,
+                op: if negated {
+                    CompareOp::NotEq
+                } else {
+                    CompareOp::Eq
+                },
+                right,
+            });
+        }
+
+        Ok(Condition::Truthy(left))
+    }
+
+    // -------------------------------------------------------------------------
+    // Command Chains, Pipelines (`then`), Redirections, and English Verbs
+    // -------------------------------------------------------------------------
+
+    fn is_chain_and_if_that_succeeds(&self) -> bool {
+        // `and if that succeeds` or `and if it succeeds`
+        self.peek_word_ci("and")
+            && self.peek_n_word_ci(1, "if")
+            && (self.peek_n_word_ci(2, "that") || self.peek_n_word_ci(2, "it"))
+            && self.peek_n_word_ci(3, "succeeds")
+    }
+
+    fn is_chain_or_if_that_fails(&self) -> bool {
+        // `or if that fails` or `or if it fails`
+        self.peek_word_ci("or")
+            && self.peek_n_word_ci(1, "if")
+            && (self.peek_n_word_ci(2, "that") || self.peek_n_word_ci(2, "it"))
+            && self.peek_n_word_ci(3, "fails")
+    }
+
+    fn is_in_background_clause(&self) -> bool {
+        if self.peek_word_ci("in") {
+            if self.peek_n_word_ci(1, "background") {
+                return true;
+            }
+            if self.peek_n_word_ci(1, "the") && self.peek_n_word_ci(2, "background") {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_redirection_start(&self) -> bool {
+        // `saving [the] output/errors to ...`
+        // `appending [the] output/errors to ...`
+        // `merging [the] errors into [the] output`
+        // `reading [the] input from ...`
+        if self.peek_word_ci("saving")
+            || self.peek_word_ci("appending")
+            || self.peek_word_ci("merging")
+            || self.peek_word_ci("reading")
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Returns true if the current token ends a command's arguments (newline, EOF,
+    /// `then` pipe, redirection, short-circuit chain, `in background`, or block `end`/`else`).
+    fn is_command_boundary(&self) -> bool {
+        if self.is_stmt_end() {
+            return true;
+        }
+        if self.peek_word_ci("then") {
+            return true;
+        }
+        if self.is_redirection_start()
+            || self.is_chain_and_if_that_succeeds()
+            || self.is_chain_or_if_that_fails()
+            || self.is_in_background_clause()
+        {
+            return true;
+        }
+        false
+    }
+
+    pub fn parse_command_chain(&mut self) -> Result<CommandChain> {
+        let first = self.parse_pipeline()?;
+        let mut rest = Vec::new();
+
+        loop {
+            if self.is_chain_and_if_that_succeeds() {
+                self.advance(); // and
+                self.advance(); // if
+                self.advance(); // that/it
+                self.advance(); // succeeds
+                let next_pipe = self.parse_pipeline()?;
+                rest.push((ChainOp::AndIfSucceeds, next_pipe));
+            } else if self.is_chain_or_if_that_fails() {
+                self.advance(); // or
+                self.advance(); // if
+                self.advance(); // that/it
+                self.advance(); // fails
+                let next_pipe = self.parse_pipeline()?;
+                rest.push((ChainOp::OrIfFails, next_pipe));
+            } else {
+                break;
+            }
+        }
+
+        let mut in_background = false;
+        if self.is_in_background_clause() {
+            self.advance(); // in
+            self.skip_fillers();
+            self.expect_word_ci("background")?;
+            in_background = true;
+        }
+
+        Ok(CommandChain {
+            first,
+            rest,
+            in_background,
+        })
+    }
+
+    pub fn parse_pipeline(&mut self) -> Result<Pipeline> {
+        let mut stages = vec![self.parse_single_command()?];
+        while self.consume_word_ci("then") {
+            stages.push(self.parse_single_command()?);
+        }
+        Ok(Pipeline { stages })
+    }
+
+    fn parse_redirections(&mut self) -> Result<Vec<Redirection>> {
+        let mut redirs = Vec::new();
+        while self.is_redirection_start() {
+            if self.consume_word_ci("saving") {
+                self.skip_fillers();
+                if self.consume_word_ci("output") {
+                    self.expect_word_ci("to")?;
+                    redirs.push(Redirection::SaveOutput(self.parse_arg_expr()?));
+                } else if self.consume_word_ci("errors") || self.consume_word_ci("error") {
+                    self.expect_word_ci("to")?;
+                    redirs.push(Redirection::SaveErrors(self.parse_arg_expr()?));
+                } else {
+                    bail!("Expected 'output' or 'errors' after 'saving'");
+                }
+            } else if self.consume_word_ci("appending") {
+                self.skip_fillers();
+                if self.consume_word_ci("output") {
+                    self.expect_word_ci("to")?;
+                    redirs.push(Redirection::AppendOutput(self.parse_arg_expr()?));
+                } else if self.consume_word_ci("errors") || self.consume_word_ci("error") {
+                    self.expect_word_ci("to")?;
+                    redirs.push(Redirection::AppendErrors(self.parse_arg_expr()?));
+                } else {
+                    bail!("Expected 'output' or 'errors' after 'appending'");
+                }
+            } else if self.consume_word_ci("merging") {
+                self.skip_fillers();
+                if !self.consume_word_ci("errors") && !self.consume_word_ci("error") {
+                    bail!("Expected 'errors' after 'merging'");
+                }
+                if !self.consume_word_ci("into") && !self.consume_word_ci("with") {
+                    bail!("Expected 'into' after 'merging errors'");
+                }
+                self.skip_fillers();
+                self.expect_word_ci("output")?;
+                redirs.push(Redirection::MergeErrorsIntoOutput);
+            } else if self.consume_word_ci("reading") {
+                self.skip_fillers();
+                self.expect_word_ci("input")?;
+                self.expect_word_ci("from")?;
+                redirs.push(Redirection::ReadInput(self.parse_arg_expr()?));
+            }
+        }
+        Ok(redirs)
+    }
+
+    fn parse_single_command(&mut self) -> Result<SingleCommand> {
+        self.skip_fillers();
+        let kind = self.parse_command_kind()?;
+        let redirections = self.parse_redirections()?;
+        Ok(SingleCommand { kind, redirections })
+    }
+
+    fn parse_command_kind(&mut self) -> Result<CommandKind> {
+        self.skip_fillers();
+        let t = self.peek().clone();
+        let word = match &t.kind {
+            TokenKind::Word(w) => w.to_ascii_lowercase(),
+            _ => {
+                // e.g. `"./my-script.sh" arg1`
+                let program = self.parse_arg_expr()?;
+                let args = self.parse_remaining_raw_args()?;
+                return Ok(CommandKind::External {
+                    program,
+                    args,
+                    shell_string: false,
+                });
+            }
+        };
+
+        match word.as_str() {
+            // `show "hello"` / `show contents of "file"` / `show current directory`
+            "show" | "say" | "print" => {
+                self.advance();
+                self.skip_fillers();
+                if self.peek_word_ci("current") && self.peek_n_word_ci(1, "directory") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::CurrentDirectory);
+                }
+                if self.peek_word_ci("contents") && self.peek_n_word_ci(1, "of") {
+                    self.advance();
+                    self.advance();
+                    self.skip_fillers();
+                    let _ = self.consume_word_ci("file");
+                    let path = self.parse_expr()?;
+                    return Ok(CommandKind::ReadFile { path });
+                }
+                if self.consume_word_ci("jobs") {
+                    return Ok(CommandKind::Jobs);
+                }
+                let mut values = Vec::new();
+                if !self.is_command_boundary() {
+                    values.push(self.parse_expr()?);
+                    while matches!(self.peek().kind, TokenKind::Comma) {
+                        self.advance();
+                        values.push(self.parse_expr()?);
+                    }
+                }
+                Ok(CommandKind::Show { values })
+            }
+
+            // `find text "error" [in "app.log"] [ignoring case]`
+            // (If `find` is NOT followed by `text`/`pattern`/`lines`, fall back to external `/usr/bin/find`!)
+            "find" => {
+                let saved = self.pos;
+                self.advance();
+                self.skip_fillers();
+                if self.consume_word_ci("text") || self.consume_word_ci("pattern") {
+                    let pattern = self.parse_expr()?;
+                    let mut source = None;
+                    let mut ignore_case = false;
+                    loop {
+                        if self.is_command_boundary() {
+                            break;
+                        }
+                        if self.consume_word_ci("ignoring") {
+                            self.expect_word_ci("case")?;
+                            ignore_case = true;
+                        } else if self.consume_word_ci("in") || self.consume_word_ci("from") {
+                            if self.is_in_background_fallback_check() {
+                                // oops, that was `in background`! rewind `in`
+                                self.pos -= 1;
+                                break;
+                            }
+                            self.skip_fillers();
+                            let _ = self.consume_word_ci("file");
+                            source = Some(self.parse_expr()?);
+                        } else {
+                            break;
+                        }
+                    }
+                    return Ok(CommandKind::FindText {
+                        pattern,
+                        source,
+                        ignore_case,
+                    });
+                }
+                // `find files [in <dir>] [matching <glob>]`
+                if self.consume_word_ci("files") {
+                    return self.parse_list_files_tail();
+                }
+                self.pos = saved;
+                self.parse_external_fallback()
+            }
+
+            // `sort lines [in reverse] [unique]`
+            "sort" => {
+                let saved = self.pos;
+                self.advance();
+                self.skip_fillers();
+                if self.consume_word_ci("lines") || self.is_command_boundary() {
+                    let mut reverse = false;
+                    let mut unique = false;
+                    loop {
+                        if self.is_command_boundary() {
+                            break;
+                        }
+                        if self.consume_word_ci("reverse")
+                            || self.consume_word_ci("descending")
+                        {
+                            reverse = true;
+                        } else if self.peek_word_ci("in") && self.peek_n_word_ci(1, "reverse") {
+                            self.advance();
+                            self.advance();
+                            reverse = true;
+                        } else if self.consume_word_ci("unique")
+                            || self.consume_word_ci("uniquely")
+                        {
+                            unique = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    return Ok(CommandKind::SortLines { reverse, unique });
+                }
+                self.pos = saved;
+                self.parse_external_fallback()
+            }
+
+            // `unique lines` / `deduplicate lines`
+            "unique" | "deduplicate" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("lines");
+                Ok(CommandKind::UniqueLines)
+            }
+
+            // `count [lines | words | bytes] [in <file>]`
+            "count" => {
+                self.advance();
+                self.skip_fillers();
+                let mode = if self.consume_word_ci("words") {
+                    CountMode::Words
+                } else if self.consume_word_ci("bytes") || self.consume_word_ci("characters") {
+                    CountMode::Bytes
+                } else {
+                    let _ = self.consume_word_ci("lines");
+                    CountMode::Lines
+                };
+                let mut source = None;
+                if !self.is_command_boundary()
+                    && (self.peek_word_ci("in") || self.peek_word_ci("of"))
+                    && !self.is_in_background_clause()
+                {
+                    self.advance();
+                    self.skip_fillers();
+                    let _ = self.consume_word_ci("file");
+                    source = Some(self.parse_expr()?);
+                }
+                Ok(CommandKind::Count { mode, source })
+            }
+
+            // `read [file] "app.log"`
+            "read" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("file");
+                let path = self.parse_expr()?;
+                Ok(CommandKind::ReadFile { path })
+            }
+
+            // `first 10 lines [of "app.log"]` / `last 10 lines [of "app.log"]`
+            "first" | "last" => {
+                let is_first = word == "first";
+                self.advance();
+                let count = self.parse_expr()?;
+                let _ = self.consume_word_ci("lines");
+                let _ = self.consume_word_ci("line");
+                let mut source = None;
+                if !self.is_command_boundary()
+                    && (self.peek_word_ci("of")
+                        || self.peek_word_ci("in")
+                        || self.peek_word_ci("from"))
+                    && !self.is_in_background_clause()
+                {
+                    self.advance();
+                    self.skip_fillers();
+                    let _ = self.consume_word_ci("file");
+                    source = Some(self.parse_expr()?);
+                }
+                if is_first {
+                    Ok(CommandKind::FirstLines { count, source })
+                } else {
+                    Ok(CommandKind::LastLines { count, source })
+                }
+            }
+
+            // `replace text "foo" with "bar" [in "file.txt"]`
+            "replace" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("text");
+                let _ = self.consume_word_ci("pattern");
+                let pattern = self.parse_expr()?;
+                self.expect_word_ci("with")?;
+                let replacement = self.parse_expr()?;
+                let mut source = None;
+                if !self.is_command_boundary()
+                    && (self.peek_word_ci("in") || self.peek_word_ci("from"))
+                    && !self.is_in_background_clause()
+                {
+                    self.advance();
+                    self.skip_fillers();
+                    let _ = self.consume_word_ci("file");
+                    source = Some(self.parse_expr()?);
+                }
+                Ok(CommandKind::ReplaceText {
+                    pattern,
+                    replacement,
+                    source,
+                })
+            }
+
+            // `list files [in "src"] [matching "**/*.rs"]` or `list jobs`
+            "list" => {
+                self.advance();
+                self.skip_fillers();
+                if self.consume_word_ci("jobs") {
+                    return Ok(CommandKind::Jobs);
+                }
+                let _ = self.consume_word_ci("files");
+                self.parse_list_files_tail()
+            }
+
+            // `change directory [to <path>]` / `go to <path>`
+            "change" if self.peek_n_word_ci(1, "directory") || self.peek_n_word_ci(1, "folder") => {
+                self.advance();
+                self.advance();
+                let mut path = None;
+                if !self.is_command_boundary() {
+                    let _ = self.consume_word_ci("to");
+                    self.skip_fillers();
+                    path = Some(self.parse_arg_expr()?);
+                }
+                Ok(CommandKind::ChangeDirectory { path })
+            }
+            "go" if self.peek_n_word_ci(1, "to") => {
+                self.advance();
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("directory");
+                let _ = self.consume_word_ci("folder");
+                let path = Some(self.parse_arg_expr()?);
+                Ok(CommandKind::ChangeDirectory { path })
+            }
+            "cd" => {
+                self.advance();
+                let path = if self.is_command_boundary() {
+                    None
+                } else {
+                    Some(self.parse_arg_expr()?)
+                };
+                Ok(CommandKind::ChangeDirectory { path })
+            }
+            "current" if self.peek_n_word_ci(1, "directory") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::CurrentDirectory)
+            }
+
+            // `make directory "build"` / `create directory "build"` / `create file "a.txt"`
+            "make" | "create" => {
+                let saved = self.pos;
+                self.advance();
+                self.skip_fillers();
+                if self.consume_word_ci("directory") || self.consume_word_ci("folder") {
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::MakeDirectory { path });
+                }
+                if self.consume_word_ci("file") {
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::CreateFile { path });
+                }
+                // `make` with Makefile target -> run external `/usr/bin/make`!
+                self.pos = saved;
+                self.parse_external_fallback()
+            }
+
+            // `remove [file | directory | package] <target>`
+            "remove" | "delete" => {
+                self.advance();
+                self.skip_fillers();
+                if self.consume_word_ci("package") {
+                    let target = self.parse_arg_expr()?;
+                    return Ok(CommandKind::PackageOp {
+                        action: PackageAction::Remove,
+                        target,
+                    });
+                }
+                let mut recursive = false;
+                if self.consume_word_ci("directory") || self.consume_word_ci("folder") {
+                    recursive = true;
+                } else {
+                    let _ = self.consume_word_ci("file");
+                }
+                let path = self.parse_arg_expr()?;
+                if self.consume_word_ci("recursively") {
+                    recursive = true;
+                }
+                Ok(CommandKind::RemovePath { path, recursive })
+            }
+
+            // `copy "a" to "b"`
+            "copy" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("file");
+                let src = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dst = self.parse_arg_expr()?;
+                Ok(CommandKind::CopyPath { src, dst })
+            }
+
+            // `move "a" to "b"`
+            "move" | "rename" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("file");
+                let src = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dst = self.parse_arg_expr()?;
+                Ok(CommandKind::MovePath { src, dst })
+            }
+
+            // `wait 2 seconds` / `wait 200 milliseconds`
+            "wait" => {
+                self.advance();
+                let _ = self.consume_word_ci("for");
+                let duration = self.parse_expr()?;
+                let mut milliseconds = false;
+                if self.consume_word_ci("milliseconds")
+                    || self.consume_word_ci("millisecond")
+                    || self.consume_word_ci("ms")
+                {
+                    milliseconds = true;
+                } else {
+                    let _ = self.consume_word_ci("seconds");
+                    let _ = self.consume_word_ci("second");
+                    let _ = self.consume_word_ci("s");
+                }
+                Ok(CommandKind::Wait {
+                    duration,
+                    milliseconds,
+                })
+            }
+
+            // Job control:
+            // `jobs`
+            // `foreground [job <N>]` / `bring job <N> to foreground` / `fg [<N>]`
+            // `background [job <N>]` / `resume job <N> in background` / `bg [<N>]`
+            // `kill job <N>` / `stop job <N>`
+            "jobs" => {
+                self.advance();
+                Ok(CommandKind::Jobs)
+            }
+            "foreground" | "fg" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("job");
+                let job_id = if self.is_command_boundary() {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                Ok(CommandKind::Foreground { job_id })
+            }
+            "bring" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("job");
+                let job_id = Some(self.parse_expr()?);
+                let _ = self.consume_word_ci("to");
+                self.skip_fillers();
+                self.expect_word_ci("foreground")?;
+                Ok(CommandKind::Foreground { job_id })
+            }
+            "background" | "bg" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("job");
+                let job_id = if self.is_command_boundary() {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                Ok(CommandKind::Background { job_id })
+            }
+            "resume" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("job");
+                let job_id = if self.is_command_boundary() || self.is_in_background_clause() {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                if self.consume_word_ci("in") {
+                    self.skip_fillers();
+                    if self.consume_word_ci("foreground") {
+                        return Ok(CommandKind::Foreground { job_id });
+                    }
+                    let _ = self.consume_word_ci("background");
+                }
+                Ok(CommandKind::Background { job_id })
+            }
+            "kill" | "terminate" if self.peek_n_word_ci(1, "job") => {
+                self.advance();
+                self.advance();
+                let job_id = self.parse_expr()?;
+                Ok(CommandKind::KillJob { job_id })
+            }
+
+            // OS Package & Service abstractions:
+            // `install package "htop"`
+            "install" if self.peek_n_word_ci(1, "package") => {
+                self.advance();
+                self.advance();
+                let target = self.parse_arg_expr()?;
+                Ok(CommandKind::PackageOp {
+                    action: PackageAction::Install,
+                    target,
+                })
+            }
+            "search" if self.peek_n_word_ci(1, "packages") || self.peek_n_word_ci(1, "package") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("for");
+                let target = self.parse_arg_expr()?;
+                Ok(CommandKind::PackageOp {
+                    action: PackageAction::Search,
+                    target,
+                })
+            }
+            "check"
+                if self.peek_n_word_ci(1, "status")
+                    || self.peek_n_word_ci(1, "service") =>
+            {
+                self.advance();
+                let _ = self.consume_word_ci("status");
+                let _ = self.consume_word_ci("of");
+                self.skip_fillers();
+                self.expect_word_ci("service")?;
+                let service = self.parse_arg_expr()?;
+                Ok(CommandKind::ServiceOp {
+                    action: ServiceAction::Status,
+                    service,
+                })
+            }
+            "start" | "stop" | "restart" if self.peek_n_word_ci(1, "service") => {
+                let action = match word.as_str() {
+                    "start" => ServiceAction::Start,
+                    "stop" => ServiceAction::Stop,
+                    _ => ServiceAction::Restart,
+                };
+                self.advance();
+                self.advance();
+                let service = self.parse_arg_expr()?;
+                Ok(CommandKind::ServiceOp { action, service })
+            }
+
+            // Explicit function invocation: `call greet with "Alice", "Hello"`
+            "call" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("function");
+                let name = self.expect_ident()?;
+                let mut args = Vec::new();
+                if self.consume_word_ci("with") {
+                    while !self.is_command_boundary() {
+                        args.push(self.parse_expr()?);
+                        if matches!(self.peek().kind, TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                } else {
+                    while !self.is_command_boundary() {
+                        args.push(self.parse_arg_expr()?);
+                    }
+                }
+                Ok(CommandKind::CallFunction { name, args })
+            }
+
+            // Explicit external command runner:
+            // `run "uname -a"` (shell_string = true if 1 quoted string with spaces and no extra args)
+            // OR `run git status` / `run "git" with "status"`
+            "run" | "execute" | "running" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("command");
+                let program = self.parse_arg_expr()?;
+                let mut args = Vec::new();
+                if self.consume_word_ci("with") {
+                    let _ = self.consume_word_ci("arguments");
+                    while !self.is_command_boundary() {
+                        args.push(self.parse_arg_expr()?);
+                        if matches!(self.peek().kind, TokenKind::Comma) {
+                            self.advance();
+                        }
+                    }
+                } else {
+                    args = self.parse_remaining_raw_args()?;
+                }
+                let shell_string = args.is_empty()
+                    && matches!(
+                        &program,
+                        Expr::InterpolatedString(s) | Expr::RawString(s) if s.contains(' ')
+                    );
+                Ok(CommandKind::External {
+                    program,
+                    args,
+                    shell_string,
+                })
+            }
+
+            // Bare command fallback (`nvim Cargo.toml`, `htop`, `git status`, or user function `greet "World"`)
+            _ => self.parse_external_fallback(),
+        }
+    }
+
+    fn is_in_background_fallback_check(&self) -> bool {
+        if self.peek_word_ci("background") {
+            return true;
+        }
+        self.peek_word_ci("the") && self.peek_n_word_ci(1, "background")
+    }
+
+    fn parse_list_files_tail(&mut self) -> Result<CommandKind> {
+        let mut directory = None;
+        let mut glob_pattern = None;
+        loop {
+            if self.is_command_boundary() {
+                break;
+            }
+            if (self.peek_word_ci("in") || self.peek_word_ci("inside"))
+                && !self.is_in_background_clause()
+            {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("directory");
+                let _ = self.consume_word_ci("folder");
+                directory = Some(self.parse_arg_expr()?);
+            } else if self.consume_word_ci("matching") {
+                self.skip_fillers();
+                let _ = self.consume_word_ci("pattern");
+                glob_pattern = Some(self.parse_arg_expr()?);
+            } else if directory.is_none() {
+                directory = Some(self.parse_arg_expr()?);
+            } else {
+                break;
+            }
+        }
+        Ok(CommandKind::ListFiles {
+            directory,
+            glob_pattern,
+        })
+    }
+
+    fn parse_external_fallback(&mut self) -> Result<CommandKind> {
+        let program = self.parse_arg_expr()?;
+        let args = self.parse_remaining_raw_args()?;
+        Ok(CommandKind::External {
+            program,
+            args,
+            shell_string: false,
+        })
+    }
+
+    fn parse_remaining_raw_args(&mut self) -> Result<Vec<Expr>> {
+        let mut args = Vec::new();
+        while !self.is_command_boundary() {
+            args.push(self.parse_arg_expr()?);
+        }
+        Ok(args)
+    }
+
+    /// Parses a single command-line argument (string, number, list, variable `{x}`, or bare path/flag/word).
+    fn parse_arg_expr(&mut self) -> Result<Expr> {
+        let t = self.peek().clone();
+        match t.kind {
+            TokenKind::DoubleString(s) => {
+                self.advance();
+                Ok(Expr::InterpolatedString(s))
+            }
+            TokenKind::SingleString(s) => {
+                self.advance();
+                Ok(Expr::RawString(s))
+            }
+            TokenKind::Int(n) => {
+                self.advance();
+                Ok(Expr::Int(n))
+            }
+            TokenKind::Float(f) => {
+                self.advance();
+                Ok(Expr::Float(f))
+            }
+            TokenKind::Word(w) => {
+                self.advance();
+                Ok(Expr::BareWord(w))
+            }
+            TokenKind::Minus => {
+                self.advance();
+                Ok(Expr::BareWord("-".to_string()))
+            }
+            TokenKind::Slash => {
+                self.advance();
+                Ok(Expr::BareWord("/".to_string()))
+            }
+            TokenKind::Star => {
+                self.advance();
+                Ok(Expr::BareWord("*".to_string()))
+            }
+            _ => self.parse_expr(),
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Expressions (`Expr`)
+    // -------------------------------------------------------------------------
+
+    pub fn parse_expr(&mut self) -> Result<Expr> {
+        self.parse_additive_expr()
+    }
+
+    fn parse_additive_expr(&mut self) -> Result<Expr> {
+        let mut left = self.parse_multiplicative_expr()?;
+        loop {
+            let op = if matches!(self.peek().kind, TokenKind::Plus) || self.peek_word_ci("plus") {
+                Some(BinaryOp::Add)
+            } else if matches!(self.peek().kind, TokenKind::Minus) || self.peek_word_ci("minus") {
+                Some(BinaryOp::Sub)
+            } else {
+                None
+            };
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_multiplicative_expr()?;
+                left = Expr::Binary {
+                    left: Box::new(left),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_multiplicative_expr(&mut self) -> Result<Expr> {
+        let mut left = self.parse_postfix_expr()?;
+        loop {
+            if matches!(self.peek().kind, TokenKind::Star)
+                || (self.peek_word_ci("multiplied") && self.peek_n_word_ci(1, "by"))
+            {
+                if self.peek_word_ci("multiplied") {
+                    self.advance();
+                    self.advance();
+                } else {
+                    self.advance();
+                }
+                let right = self.parse_postfix_expr()?;
+                left = Expr::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Mul,
+                    right: Box::new(right),
+                };
+            } else if matches!(self.peek().kind, TokenKind::Slash)
+                || (self.peek_word_ci("divided") && self.peek_n_word_ci(1, "by"))
+            {
+                if self.peek_word_ci("divided") {
+                    self.advance();
+                    self.advance();
+                } else {
+                    self.advance();
+                }
+                let right = self.parse_postfix_expr()?;
+                left = Expr::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Div,
+                    right: Box::new(right),
+                };
+            } else if matches!(self.peek().kind, TokenKind::Percent)
+                || self.peek_word_ci("modulo")
+            {
+                self.advance();
+                let right = self.parse_postfix_expr()?;
+                left = Expr::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Mod,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_postfix_expr(&mut self) -> Result<Expr> {
+        let mut expr = self.parse_primary_expr()?;
+        while matches!(self.peek().kind, TokenKind::LBracket) {
+            self.advance();
+            let idx = self.parse_expr()?;
+            if !matches!(self.peek().kind, TokenKind::RBracket) {
+                bail!("Expected ']' after index expression");
+            }
+            self.advance();
+            expr = Expr::Index {
+                target: Box::new(expr),
+                index: Box::new(idx),
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_primary_expr(&mut self) -> Result<Expr> {
+        self.skip_fillers();
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::DoubleString(s) => {
+                self.advance();
+                Ok(Expr::InterpolatedString(s))
+            }
+            TokenKind::SingleString(s) => {
+                self.advance();
+                Ok(Expr::RawString(s))
+            }
+            TokenKind::Int(n) => {
+                self.advance();
+                Ok(Expr::Int(n))
+            }
+            TokenKind::Float(f) => {
+                self.advance();
+                Ok(Expr::Float(f))
+            }
+            TokenKind::LParen => {
+                self.advance();
+                let inner = self.parse_expr()?;
+                if !matches!(self.peek().kind, TokenKind::RParen) {
+                    bail!("Expected ')' at line {}, col {}", tok.line, tok.col);
+                }
+                self.advance();
+                Ok(inner)
+            }
+            TokenKind::LBracket => {
+                // Array / List literal: `["a", "b", "c"]`
+                self.advance();
+                let mut items = Vec::new();
+                self.skip_newlines();
+                while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                    items.push(self.parse_expr()?);
+                    self.skip_newlines();
+                    if matches!(self.peek().kind, TokenKind::Comma) {
+                        self.advance();
+                        self.skip_newlines();
+                    } else {
+                        break;
+                    }
+                }
+                if !matches!(self.peek().kind, TokenKind::RBracket) {
+                    bail!("Expected ']' to close list literal");
+                }
+                self.advance();
+                Ok(Expr::List(items))
+            }
+            TokenKind::LBrace => {
+                // Map literal: `{"host": "localhost", "port": 8080}`
+                self.advance();
+                let mut entries = Vec::new();
+                self.skip_newlines();
+                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                    let key = match &self.peek().kind {
+                        TokenKind::Word(w) => {
+                            let k = w.clone();
+                            self.advance();
+                            Expr::RawString(k)
+                        }
+                        _ => self.parse_expr()?,
+                    };
+                    if !matches!(self.peek().kind, TokenKind::Colon) && !self.consume_word_ci("to")
+                    {
+                        bail!("Expected ':' in map literal");
+                    } else if matches!(self.peek().kind, TokenKind::Colon) {
+                        self.advance();
+                    }
+                    let val = self.parse_expr()?;
+                    entries.push((key, val));
+                    self.skip_newlines();
+                    if matches!(self.peek().kind, TokenKind::Comma) {
+                        self.advance();
+                        self.skip_newlines();
+                    } else {
+                        break;
+                    }
+                }
+                if !matches!(self.peek().kind, TokenKind::RBrace) {
+                    bail!("Expected '}}' to close map literal");
+                }
+                self.advance();
+                Ok(Expr::Map(entries))
+            }
+            TokenKind::Word(ref w) => {
+                let lower = w.to_ascii_lowercase();
+                match lower.as_str() {
+                    "true" | "yes" => {
+                        self.advance();
+                        Ok(Expr::Bool(true))
+                    }
+                    "false" | "no" => {
+                        self.advance();
+                        Ok(Expr::Bool(false))
+                    }
+                    "null" | "nothing" | "none" => {
+                        self.advance();
+                        Ok(Expr::Null)
+                    }
+                    // `list of "a", "b", "c"`
+                    "list" if self.peek_n_word_ci(1, "of") => {
+                        self.advance();
+                        self.advance();
+                        let mut items = vec![self.parse_expr()?];
+                        while matches!(self.peek().kind, TokenKind::Comma) {
+                            self.advance();
+                            items.push(self.parse_expr()?);
+                        }
+                        Ok(Expr::List(items))
+                    }
+                    // `empty list` / `empty map`
+                    "empty" if self.peek_n_word_ci(1, "list") => {
+                        self.advance();
+                        self.advance();
+                        Ok(Expr::List(Vec::new()))
+                    }
+                    "empty" if self.peek_n_word_ci(1, "map") => {
+                        self.advance();
+                        self.advance();
+                        Ok(Expr::Map(Vec::new()))
+                    }
+                    // `length of <expr>`
+                    "length" if self.peek_n_word_ci(1, "of") => {
+                        self.advance();
+                        self.advance();
+                        let target = self.parse_postfix_expr()?;
+                        Ok(Expr::LengthOf(Box::new(target)))
+                    }
+                    // `item <idx> of <target>` / `key <k> of <target>` / `get <k> from <target>`
+                    "item" | "key" | "get" => {
+                        let saved = self.pos;
+                        self.advance();
+                        if let Ok(idx) = self.parse_expr() {
+                            if self.consume_word_ci("of")
+                                || self.consume_word_ci("in")
+                                || self.consume_word_ci("from")
+                            {
+                                let target = self.parse_postfix_expr()?;
+                                return Ok(Expr::Index {
+                                    target: Box::new(target),
+                                    index: Box::new(idx),
+                                });
+                            }
+                        }
+                        self.pos = saved;
+                        self.advance();
+                        Ok(Expr::Var(w.clone()))
+                    }
+                    // `files matching "**/*.rs" [in "src"]`
+                    "files" if self.peek_n_word_ci(1, "matching") => {
+                        self.advance();
+                        self.advance();
+                        let pattern = self.parse_expr()?;
+                        let mut base_dir = None;
+                        if self.peek_word_ci("in") && !self.is_in_background_clause() {
+                            self.advance();
+                            base_dir = Some(Box::new(self.parse_expr()?));
+                        }
+                        Ok(Expr::GlobFiles {
+                            pattern: Box::new(pattern),
+                            base_dir,
+                        })
+                    }
+                    // Command substitution: `output of running "..."` or `output of <pipeline>`
+                    "output" if self.peek_n_word_ci(1, "of") => {
+                        self.advance(); // output
+                        self.advance(); // of
+                        self.skip_fillers();
+                        let pipe = self.parse_pipeline()?;
+                        Ok(Expr::CommandOutput(Box::new(pipe)))
+                    }
+                    // `last exit code`
+                    "last"
+                        if self.peek_n_word_ci(1, "exit")
+                            && self.peek_n_word_ci(2, "code") =>
+                    {
+                        self.advance();
+                        self.advance();
+                        self.advance();
+                        Ok(Expr::LastExitCode)
+                    }
+                    _ => {
+                        self.advance();
+                        // If the word contains glob/path/brace characters (`/`, `*`, `{`, `.`), treat as BareWord
+                        if w.contains('/')
+                            || w.contains('*')
+                            || w.contains('{')
+                            || w.starts_with('.')
+                            || w.starts_with('~')
+                        {
+                            Ok(Expr::BareWord(w.clone()))
+                        } else {
+                            Ok(Expr::Var(w.clone()))
+                        }
+                    }
+                }
+            }
+            _ => Err(anyhow!(
+                "Expected expression at line {}, col {}, found {:?}",
+                tok.line,
+                tok.col,
+                tok.kind
+            )),
+        }
+    }
+}

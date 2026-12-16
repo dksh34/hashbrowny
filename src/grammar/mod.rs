@@ -1,0 +1,177 @@
+//! Structured English Grammar & Parser Entrypoints (`src/grammar/mod.rs`)
+
+pub mod ast;
+pub mod lexer;
+pub mod parser;
+
+use crate::grammar::ast::Program;
+use crate::grammar::lexer::{tokenize, TokenKind};
+use crate::grammar::parser::Parser;
+use anyhow::Result;
+
+/// Parses a complete `.hsb` script or single/multi-line interactive buffer into an AST [`Program`].
+pub fn parse_script(source: &str) -> Result<Program> {
+    let tokens = tokenize(source)?;
+    let mut parser = Parser::new(tokens);
+    parser.parse_program()
+}
+
+/// Inspects a live REPL input buffer to determine if a control-flow / function / trap
+/// block is still open (awaiting `end`), or ends with a trailing pipeline `then`.
+pub fn needs_continuation(source: &str) -> bool {
+    let tokens = match tokenize(source) {
+        Ok(t) => t,
+        // Unclosed quote on multiline input -> allow continuation if newline wasn't closed
+        Err(_) => return false,
+    };
+
+    let mut depth: i32 = 0;
+    let mut at_stmt_start = true;
+    let mut last_sig_word: Option<String> = None;
+
+    for idx in 0..tokens.len() {
+        match &tokens[idx].kind {
+            TokenKind::Newline => {
+                at_stmt_start = true;
+            }
+            TokenKind::Eof => break,
+            TokenKind::Word(w) => {
+                let lower = w.to_ascii_lowercase();
+                if lexer::is_filler_word(&lower) {
+                    continue;
+                }
+                if at_stmt_start {
+                    match lower.as_str() {
+                        "if" | "for" | "while" | "repeat" | "try" | "define" | "function" => {
+                            depth += 1;
+                        }
+                        "on" => {
+                            // `on cancel` / `on exit` opens a block; `on error` is inside `try`
+                            if let Some(TokenKind::Word(next)) =
+                                tokens.get(idx + 1).map(|t| &t.kind)
+                            {
+                                let nl = next.to_ascii_lowercase();
+                                if nl == "cancel" || nl == "exit" || nl == "interrupt" {
+                                    depth += 1;
+                                }
+                            }
+                        }
+                        "end" => {
+                            depth -= 1;
+                        }
+                        _ => {}
+                    }
+                    at_stmt_start = false;
+                } else if lower == "end" {
+                    // Handle single-line `... ; end` or inline `end`
+                    let prev_is_end_target = matches!(
+                        last_sig_word.as_deref(),
+                        Some("end")
+                    );
+                    if !prev_is_end_target {
+                        // check if followed by newline/eof or optional block keyword (`end if`)
+                        let next_kind = tokens.get(idx + 1).map(|t| &t.kind);
+                        if matches!(
+                            next_kind,
+                            Some(TokenKind::Newline) | Some(TokenKind::Eof)
+                        ) {
+                            depth -= 1;
+                        }
+                    }
+                }
+                last_sig_word = Some(lower);
+            }
+            _ => {
+                at_stmt_start = false;
+                last_sig_word = None;
+            }
+        }
+    }
+
+    if depth > 0 {
+        return true;
+    }
+    matches!(last_sig_word.as_deref(), Some("then"))
+}
+
+/// Canonical list of structured English keywords and multi-word idioms for REPL Tab-completion.
+pub const ENGLISH_KEYWORDS: &[&str] = &[
+    "set",
+    "to",
+    "append",
+    "export",
+    "as",
+    "show",
+    "say",
+    "print",
+    "find text",
+    "in",
+    "ignoring case",
+    "sort lines",
+    "in reverse",
+    "unique lines",
+    "count lines",
+    "count words",
+    "count bytes",
+    "read file",
+    "show contents of",
+    "first",
+    "last",
+    "lines of",
+    "replace text",
+    "with",
+    "list files",
+    "matching",
+    "files matching",
+    "output of running",
+    "change directory to",
+    "go to",
+    "show current directory",
+    "make directory",
+    "create file",
+    "remove",
+    "copy",
+    "move",
+    "wait",
+    "seconds",
+    "milliseconds",
+    "then",
+    "saving output to",
+    "appending output to",
+    "saving errors to",
+    "appending errors to",
+    "merging errors into output",
+    "reading input from",
+    "and if that succeeds",
+    "or if that fails",
+    "in background",
+    "jobs",
+    "foreground",
+    "background",
+    "bring job",
+    "resume job",
+    "kill job",
+    "if",
+    "else if",
+    "else",
+    "for each",
+    "while",
+    "repeat",
+    "times",
+    "try",
+    "on error",
+    "define function",
+    "call",
+    "return",
+    "load script",
+    "on cancel or exit do",
+    "install package",
+    "remove package",
+    "search packages for",
+    "check status of service",
+    "start service",
+    "stop service",
+    "restart service",
+    "please",
+    "end",
+];

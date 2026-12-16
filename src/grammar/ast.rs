@@ -1,0 +1,328 @@
+//! Abstract Syntax Tree (`src/grammar/ast.rs`) for Hashbrowny (`.hsb`)
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub statements: Vec<Statement>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    /// `set x to 10`
+    SetVar {
+        name: String,
+        value: Expr,
+    },
+    /// `set item 0 of arr to "val"` or `set key "k" in map to "val"` or `set obj[idx] to val`
+    SetIndex {
+        target: String,
+        index: Expr,
+        value: Expr,
+    },
+    /// `append "x" to items`
+    AppendList {
+        target: String,
+        value: Expr,
+    },
+    /// `export PATH as "/usr/local/bin:{PATH}"`
+    ExportEnv {
+        name: String,
+        value: Expr,
+    },
+    /// `load script "common.hsb"`
+    LoadScript {
+        path: Expr,
+    },
+    /// `if <cond> ... else if <cond> ... else ... end`
+    If {
+        branches: Vec<(Condition, Vec<Statement>)>,
+        else_branch: Option<Vec<Statement>>,
+    },
+    /// `for each item in expr ... end` (or `for each k, v in map ... end`)
+    ForEach {
+        key_var: Option<String>,
+        item_var: String,
+        iterable: Expr,
+        body: Vec<Statement>,
+    },
+    /// `while <cond> ... end`
+    While {
+        condition: Condition,
+        body: Vec<Statement>,
+    },
+    /// `repeat N times ... end`
+    Repeat {
+        count: Expr,
+        body: Vec<Statement>,
+    },
+    /// `try ... on error [as err] ... end`
+    TryCatch {
+        try_body: Vec<Statement>,
+        error_var: Option<String>,
+        catch_body: Vec<Statement>,
+    },
+    /// `define [function] greet [with name, greeting] ... end`
+    DefineFunction {
+        name: String,
+        params: Vec<String>,
+        body: Vec<Statement>,
+    },
+    /// `on cancel or exit do ... end`
+    OnSignal {
+        events: Vec<TrapEvent>,
+        body: Vec<Statement>,
+    },
+    /// `return [expr]`
+    Return(Option<Expr>),
+    /// `exit [with code expr]`
+    Exit(Option<Expr>),
+    Break,
+    Continue,
+    /// A chained command/pipeline execution (`cmd1 then cmd2 and if that succeeds cmd3 [in background]`)
+    CommandChain(CommandChain),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrapEvent {
+    Cancel, // SIGINT / SIGTERM
+    Exit,   // Shell/script exit
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandChain {
+    pub first: Pipeline,
+    pub rest: Vec<(ChainOp, Pipeline)>,
+    pub in_background: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainOp {
+    /// `and if that succeeds` (`&&`)
+    AndIfSucceeds,
+    /// `or if that fails` (`||`)
+    OrIfFails,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pipeline {
+    /// Stages connected via `then` (`|`)
+    pub stages: Vec<SingleCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingleCommand {
+    pub kind: CommandKind,
+    pub redirections: Vec<Redirection>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Redirection {
+    /// `saving output to "out.txt"` (`>`)
+    SaveOutput(Expr),
+    /// `appending output to "out.txt"` (`>>`)
+    AppendOutput(Expr),
+    /// `saving errors to "err.txt"` (`2>`)
+    SaveErrors(Expr),
+    /// `appending errors to "err.txt"` (`2>>`)
+    AppendErrors(Expr),
+    /// `merging errors into output` (`2>&1`)
+    MergeErrorsIntoOutput,
+    /// `reading input from "in.txt"` (`<`)
+    ReadInput(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CountMode {
+    Lines,
+    Words,
+    Bytes,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandKind {
+    /// `show <expr>` / `say <expr>` / `print <expr>`
+    Show { values: Vec<Expr> },
+    /// `find text <pattern> [in <source>] [ignoring case]`
+    FindText {
+        pattern: Expr,
+        source: Option<Expr>,
+        ignore_case: bool,
+    },
+    /// `sort lines [in reverse] [unique]`
+    SortLines { reverse: bool, unique: bool },
+    /// `unique lines`
+    UniqueLines,
+    /// `count [lines|words|bytes] [in <source>]`
+    Count {
+        mode: CountMode,
+        source: Option<Expr>,
+    },
+    /// `read [file] <path>` / `show contents of <path>`
+    ReadFile { path: Expr },
+    /// `first <N> lines [of <source>]`
+    FirstLines {
+        count: Expr,
+        source: Option<Expr>,
+    },
+    /// `last <N> lines [of <source>]`
+    LastLines {
+        count: Expr,
+        source: Option<Expr>,
+    },
+    /// `replace text <old> with <new> [in <source>]`
+    ReplaceText {
+        pattern: Expr,
+        replacement: Expr,
+        source: Option<Expr>,
+    },
+    /// `list files [in <dir>] [matching <glob>]`
+    ListFiles {
+        directory: Option<Expr>,
+        glob_pattern: Option<Expr>,
+    },
+    /// `change directory to <path>` / `go to <path>`
+    ChangeDirectory { path: Option<Expr> },
+    /// `show current directory`
+    CurrentDirectory,
+    /// `make directory <path>`
+    MakeDirectory { path: Expr },
+    /// `create file <path>`
+    CreateFile { path: Expr },
+    /// `remove <path>`
+    RemovePath { path: Expr, recursive: bool },
+    /// `copy <src> to <dst>`
+    CopyPath { src: Expr, dst: Expr },
+    /// `move <src> to <dst>`
+    MovePath { src: Expr, dst: Expr },
+    /// `wait <N> [seconds|milliseconds]`
+    Wait { duration: Expr, milliseconds: bool },
+    /// `jobs` / `list jobs`
+    Jobs,
+    /// `foreground [job <id>]` / `bring job <id> to foreground`
+    Foreground { job_id: Option<Expr> },
+    /// `background [job <id>]` / `resume job <id> in background`
+    Background { job_id: Option<Expr> },
+    /// `kill job <id>` / `stop job <id>`
+    KillJob { job_id: Expr },
+    /// OS Package Manager verbs
+    PackageOp {
+        action: PackageAction,
+        target: Expr,
+    },
+    /// OS Service Manager verbs
+    ServiceOp {
+        action: ServiceAction,
+        service: Expr,
+    },
+    /// Explicit user function call: `call <name> [with a, b]`
+    CallFunction {
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// Explicit shell/command runner: `run "ls -la"` or `run git with "status"`
+    /// OR bare external binary / user function invocation (`git status`, `nvim file.rs`)
+    External {
+        program: Expr,
+        args: Vec<Expr>,
+        /// True when given as `run "cmd arg1 arg2"` single command string
+        shell_string: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageAction {
+    Install,
+    Remove,
+    Search,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAction {
+    Status,
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Condition {
+    Compare {
+        left: Expr,
+        op: CompareOp,
+        right: Expr,
+    },
+    PathExists {
+        kind: PathCheckKind,
+        path: Expr,
+    },
+    Not(Box<Condition>),
+    And(Box<Condition>, Box<Condition>),
+    Or(Box<Condition>, Box<Condition>),
+    Truthy(Expr),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathCheckKind {
+    Any,
+    File,
+    Directory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareOp {
+    Eq,
+    NotEq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Contains,
+    StartsWith,
+    EndsWith,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    /// Double-quoted string supporting `{var}` interpolation and brace expansion
+    InterpolatedString(String),
+    /// Single-quoted raw literal string (no interpolation)
+    RawString(String),
+    /// Unquoted path/word token (e.g. `**/*.rs`, `Cargo.toml`, `-la`, `file_{1..3}.txt`)
+    BareWord(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+    Var(String),
+    List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
+    /// `item <idx> of <target>` / `key <k> of <target>` / `<target>[<idx>]`
+    Index {
+        target: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `length of <expr>`
+    LengthOf(Box<Expr>),
+    /// `files matching "**/*.rs"` [in <dir>]
+    GlobFiles {
+        pattern: Box<Expr>,
+        base_dir: Option<Box<Expr>>,
+    },
+    /// `output of running "..."` or `output of <pipeline>`
+    CommandOutput(Box<Pipeline>),
+    /// `last exit code`
+    LastExitCode,
+    Binary {
+        left: Box<Expr>,
+        op: BinaryOp,
+        right: Box<Expr>,
+    },
+}

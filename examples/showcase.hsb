@@ -1,0 +1,30 @@
+#!/usr/local/bin/hsb
+# Hashbrowny (hsb) Phase 1 Showcase Script
+
+on exit do
+    show " Showcase script completed cleanly."
+end
+
+please set greeting to "Welcome to Hashbrowny"
+set version to 1
+show "{greeting} Phase {version}!"
+
+# Lists and maps
+set stages to ["grammar", "engine", "repl", "os"]
+set meta to {"cli": "hsb", "ext": ".hsb"}
+show "CLI: {meta.cli}, first module: {stages[0]}, total modules: " + length of stages
+
+# Recursive globbing & control flow
+set rust_files to files matching "src/**/*.rs"
+show "Discovered " + length of rust_files + " Rust source files:"
+for each path in rust_files do
+    show "  - {path}"
+end
+
+# User-defined function
+define summarize_file with target do
+    set line_count to output of count lines in target
+    show "File {target} has {line_count} lines"
+end
+
+call summarize_file with "Cargo.toml"

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2b1d12"/>
+      <stop offset="100%" stop-color="#17110c"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f6c453"/>
+      <stop offset="100%" stop-color="#d9822b"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded terminal tile -->
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#bg)" stroke="url(#gold)" stroke-width="5"/>
+  <!-- Hashbrowny crisp grid badge -->
+  <g stroke="#f6c453" stroke-width="4.5" stroke-linecap="round" opacity="0.9">
+    <line x1="30" y1="38" x2="54" y2="38"/>
+    <line x1="28" y1="50" x2="52" y2="50"/>
+    <line x1="36" y1="30" x2="34" y2="58"/>
+    <line x1="48" y1="30" x2="46" y2="58"/>
+  </g>
+  <!-- Interactive prompt chevron `>` and cursor `_` -->
+  <path d="M64 34 L82 44 L64 54" fill="none" stroke="#6ee7b7" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="88" y1="54" x2="102" y2="54" stroke="#6ee7b7" stroke-width="6" stroke-linecap="round"/>
+  <!-- `hsb` label -->
+  <text x="64" y="96" text-anchor="middle" font-family="monospace, sans-serif" font-weight="bold" font-size="30" fill="url(#gold)">hsb</text>
+</svg>

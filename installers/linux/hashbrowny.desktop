@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Hashbrowny
+GenericName=Structured English Shell
+Comment=Interactive cross-platform scripting language and shell in pure structured English (hsb)
+Exec=/usr/local/bin/hsb
+TryExec=/usr/local/bin/hsb
+Icon=hashbrowny
+Terminal=true
+Categories=System;TerminalEmulator;Utility;ConsoleOnly;
+Keywords=shell;terminal;english;script;hsb;hashbrowny;cli;
+StartupNotify=true
+MimeType=text/x-hashbrowny;

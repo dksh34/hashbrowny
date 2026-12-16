@@ -1,0 +1,11 @@
+Package: hashbrowny
+Version: 0.1.0
+Section: shells
+Priority: optional
+Architecture: amd64
+Maintainer: Hashbrowny Systems Engineering <maintainers@hashbrowny.sh>
+Depends: libc6 (>= 2.31)
+Description: Cross-platform scripting language and interactive shell in pure structured English
+ Hashbrowny (hsb) provides an interactive terminal shell and .hsb script interpreter
+ written in pure structured English with real OS-level byte/line streaming pipelines,
+ POSIX job control, and native Linux desktop integration.

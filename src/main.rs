@@ -1,0 +1,129 @@
+//! `hsb` CLI Entrypoint (`src/main.rs`)
+
+use anyhow::{Context, Result};
+use clap::Parser as ClapParser;
+use hashbrowny::engine::value::Value;
+use hashbrowny::engine::Engine;
+use hashbrowny::grammar::parse_script;
+use hashbrowny::repl::run_repl;
+use std::fs;
+use std::io::{self, IsTerminal, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(ClapParser, Debug)]
+#[command(
+    name = "hsb",
+    version,
+    about = "Hashbrowny (hsb): Pure Structured English Scripting Language & Interactive Shell"
+)]
+struct Cli {
+    /// Execute an inline Hashbrowny English command string
+    #[arg(short = 'c', long = "command")]
+    command: Option<String>,
+
+    /// Force interactive `hsb >` REPL mode
+    #[arg(short = 'i', long = "interactive")]
+    interactive: bool,
+
+    /// Validate `.hsb` syntax without executing
+    #[arg(long = "check")]
+    check: bool,
+
+    /// Print the parsed structured English AST and exit
+    #[arg(long = "dump-ast")]
+    dump_ast: bool,
+
+    /// Path to a `.hsb` script file to execute
+    script: Option<PathBuf>,
+
+    /// Positional arguments passed to the `.hsb` script (`ARGS`)
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    script_args: Vec<String>,
+}
+
+fn main() -> ExitCode {
+    match try_main() {
+        Ok(code) => ExitCode::from((code & 0xff) as u8),
+        Err(err) => {
+            eprintln!("hsb: {:#}", err);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn try_main() -> Result<i32> {
+    let cli = Cli::parse();
+    let mut engine = Engine::new();
+
+    // Populate script arguments (`ARGS` list + `ARG0`, `ARG1`, ...)
+    let mut arg_values = Vec::new();
+    if let Some(ref script_path) = cli.script {
+        let s = script_path.to_string_lossy().into_owned();
+        engine.set_var("ARG0".to_string(), Value::String(s));
+    }
+    for (idx, a) in cli.script_args.iter().enumerate() {
+        engine.set_var(format!("ARG{}", idx + 1), Value::String(a.clone()));
+        arg_values.push(Value::String(a.clone()));
+    }
+    engine.set_var("ARGS".to_string(), Value::List(arg_values));
+
+    // Mode 1: `-c "..."` inline command string
+    if let Some(cmd_src) = cli.command {
+        let program = parse_script(&cmd_src)?;
+        if cli.dump_ast {
+            println!("{:#?}", program);
+            return Ok(0);
+        }
+        if cli.check {
+            return Ok(0);
+        }
+        engine.install_signal_handlers()?;
+        let code = engine.execute_program(&program)?;
+        engine.run_exit_trap()?;
+        return Ok(code);
+    }
+
+    // Mode 2: `hsb script.hsb`
+    if let Some(script_path) = cli.script {
+        let raw = fs::read_to_string(&script_path)
+            .with_context(|| format!("Failed to read script '{}'", script_path.display()))?;
+        let program = parse_script(&raw)
+            .with_context(|| format!("Syntax error in '{}'", script_path.display()))?;
+
+        if cli.dump_ast {
+            println!("{:#?}", program);
+            return Ok(0);
+        }
+        if cli.check {
+            println!("OK: '{}' syntax is valid.", script_path.display());
+            return Ok(0);
+        }
+
+        engine.install_signal_handlers()?;
+        let code = engine.execute_program(&program)?;
+        engine.run_exit_trap()?;
+        return Ok(code);
+    }
+
+    // Mode 3: No arguments — launch interactive REPL if attached to a TTY (or `-i`),
+    // otherwise execute piped stdin script!
+    if cli.interactive || io::stdin().is_terminal() {
+        return run_repl(&mut engine);
+    }
+
+    let mut piped_src = String::new();
+    io::stdin().read_to_string(&mut piped_src)?;
+    let program = parse_script(&piped_src)?;
+    if cli.dump_ast {
+        println!("{:#?}", program);
+        return Ok(0);
+    }
+    if cli.check {
+        return Ok(0);
+    }
+    engine.install_signal_handlers()?;
+    let code = engine.execute_program(&program)?;
+    engine.run_exit_trap()?;
+    Ok(code)
+}
