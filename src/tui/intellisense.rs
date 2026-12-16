@@ -217,10 +217,10 @@ pub fn analyze_input(input: &str, engine: &Engine) -> IntelliSenseSnapshot {
                 let q_lower = current_clean_tok.to_ascii_lowercase();
                 for v in engine.variable_names() {
                     if q_lower.is_empty() || v.to_ascii_lowercase().starts_with(&q_lower) {
-                        let rem = &v[current_clean_tok.len().min(v.len())..];
+                        let rem = v[current_clean_tok.len().min(v.len())..].to_string();
                         dropdown.push(CompletionItem {
                             label: v,
-                            insert_text: rem.to_string(),
+                            insert_text: rem,
                             detail: "in scope".to_string(),
                             kind: CompletionKind::Variable,
                         });
