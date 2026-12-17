@@ -27,6 +27,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -129,6 +130,27 @@ enum OutputEndpoint {
     InheritStderr,
     Pipe(PipeWriter),
     File(File),
+    Shared(Arc<Mutex<Box<dyn Write + Send>>>),
+}
+
+struct SharedWriter(Arc<Mutex<Box<dyn Write + Send>>>);
+
+impl Write for SharedWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("output lock poisoned"))?;
+        guard.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("output lock poisoned"))?;
+        guard.flush()
+    }
 }
 
 impl OutputEndpoint {
@@ -138,6 +160,7 @@ impl OutputEndpoint {
             OutputEndpoint::InheritStderr => OutputEndpoint::InheritStderr,
             OutputEndpoint::Pipe(w) => OutputEndpoint::Pipe(w.try_clone()?),
             OutputEndpoint::File(f) => OutputEndpoint::File(f.try_clone()?),
+            OutputEndpoint::Shared(arc) => OutputEndpoint::Shared(arc.clone()),
         })
     }
 
@@ -146,6 +169,15 @@ impl OutputEndpoint {
             OutputEndpoint::InheritStdout | OutputEndpoint::InheritStderr => Stdio::inherit(),
             OutputEndpoint::Pipe(w) => Stdio::from(w),
             OutputEndpoint::File(f) => Stdio::from(f),
+            OutputEndpoint::Shared(arc) => {
+                let (mut r, w) = pipe()?;
+                thread::spawn(move || {
+                    let mut writer = SharedWriter(arc);
+                    let _ = io::copy(&mut r, &mut writer);
+                    let _ = writer.flush();
+                });
+                Stdio::from(w)
+            }
         })
     }
 
@@ -155,6 +187,7 @@ impl OutputEndpoint {
             OutputEndpoint::InheritStderr => Box::new(io::stderr()),
             OutputEndpoint::Pipe(w) => Box::new(w),
             OutputEndpoint::File(f) => Box::new(f),
+            OutputEndpoint::Shared(arc) => Box::new(SharedWriter(arc)),
         }
     }
 }
@@ -166,7 +199,30 @@ impl Engine {
             return self.execute_pipeline(&chain.first, true, None);
         }
 
-        // If an entire short-circuit chain is marked `in background`, run the first or whole chain
+        if chain.in_background && !chain.rest.is_empty() {
+            let chain_clone = chain.clone();
+            let mut sub = self.clone_for_subshell();
+            let summary = crate::engine::debug::describe_chain(chain);
+            let handle = thread::spawn(move || {
+                sub.execute_command_chain_foreground(&chain_clone)
+                    .unwrap_or(1)
+            });
+            let job_id = self.jobs.add_job(
+                0,
+                Vec::new(),
+                summary.clone(),
+                JobStatus::Running,
+                vec![handle],
+            );
+            println!("[{}] 0 ({})", job_id, summary);
+            self.last_exit_code = 0;
+            return Ok(0);
+        }
+
+        self.execute_command_chain_foreground(chain)
+    }
+
+    fn execute_command_chain_foreground(&mut self, chain: &CommandChain) -> Result<i32> {
         let mut status = self.execute_pipeline(&chain.first, false, None)?;
         self.last_exit_code = status;
 
@@ -177,13 +233,13 @@ impl Engine {
             match op {
                 ChainOp::AndIfSucceeds => {
                     if status == 0 {
-                        status = self.execute_pipeline(next_pipe, chain.in_background, None)?;
+                        status = self.execute_pipeline(next_pipe, false, None)?;
                         self.last_exit_code = status;
                     }
                 }
                 ChainOp::OrIfFails => {
                     if status != 0 {
-                        status = self.execute_pipeline(next_pipe, chain.in_background, None)?;
+                        status = self.execute_pipeline(next_pipe, false, None)?;
                         self.last_exit_code = status;
                     }
                 }
@@ -303,6 +359,8 @@ impl Engine {
                 OutputEndpoint::File(f)
             } else if let Some(ref cap) = capture_stdout {
                 OutputEndpoint::Pipe(cap.try_clone()?)
+            } else if let Some(ref shared) = self.output_override {
+                OutputEndpoint::Shared(shared.clone())
             } else {
                 OutputEndpoint::InheritStdout
             };
@@ -464,17 +522,35 @@ impl Engine {
                                 "hsb: command '{}' failed to start: {}",
                                 program, e
                             );
+                            if let Some(sug) =
+                                crate::grammar::diagnostics::suggest_command(&program)
+                            {
+                                let _ = writeln!(err_writer, "Did you mean: `{}`?", sug);
+                            }
                             sync_exit_code = Some(127);
                         }
                     }
                 }
 
                 StagePlan::UserFunction { name, args } => {
-                    // Run user-defined function synchronously with redirected output buffer
-                    let mut out_writer = stdout_ep.into_writer();
-                    let code = self.invoke_user_function(&name, args, &mut out_writer)?;
-                    let _ = out_writer.flush();
-                    sync_exit_code = Some(code);
+                    let out_writer = stdout_ep.into_writer();
+                    let shared = Arc::new(Mutex::new(out_writer));
+                    let mut sub = self.clone_for_subshell();
+                    sub.output_override = Some(shared.clone());
+                    let handle = thread::spawn(move || {
+                        let code = match sub.invoke_user_function_shared(&name, args, &shared) {
+                            Ok(c) => c,
+                            Err(e) => {
+                                eprintln!("hsb: function '{}' error: {}", name, e);
+                                1
+                            }
+                        };
+                        if let Ok(mut guard) = shared.lock() {
+                            let _ = guard.flush();
+                        }
+                        code
+                    });
+                    worker_threads.push(handle);
                 }
 
                 StagePlan::Stateful(kind) => {
@@ -630,7 +706,10 @@ impl Engine {
 
         let mut out_writer: Box<dyn Write + Send> = match stdout_file {
             Some(f) => Box::new(f),
-            None => Box::new(io::stdout()),
+            None => match &self.output_override {
+                Some(arc) => Box::new(SharedWriter(arc.clone())),
+                None => Box::new(io::stdout()),
+            },
         };
         let mut err_writer: Box<dyn Write + Send> = if merge_err_to_out {
             Box::new(io::stdout())
@@ -1526,6 +1605,16 @@ impl Engine {
             stderr_file,
             merge_err_to_out,
         })
+    }
+
+    pub(crate) fn invoke_user_function_shared(
+        &mut self,
+        name: &str,
+        args: Vec<crate::engine::value::Value>,
+        shared: &Arc<Mutex<Box<dyn Write + Send>>>,
+    ) -> Result<i32> {
+        let mut writer: Box<dyn Write + Send> = Box::new(SharedWriter(shared.clone()));
+        self.invoke_user_function(name, args, &mut writer)
     }
 
     pub(crate) fn invoke_user_function(

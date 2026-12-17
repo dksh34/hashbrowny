@@ -1,20 +1,20 @@
 //! Structured English Grammar & Parser Entrypoints (`src/grammar/mod.rs`)
 
 pub mod ast;
+pub mod diagnostics;
 pub mod lexer;
 pub mod parser;
 pub mod registry;
 
 use crate::grammar::ast::Program;
+use crate::grammar::diagnostics::parse_script_with_diagnostics;
 use crate::grammar::lexer::{tokenize, TokenKind};
-use crate::grammar::parser::Parser;
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 
 /// Parses a complete `.hsb` script or single/multi-line interactive buffer into an AST [`Program`].
+/// Syntax errors include source line snippets, caret (`^^^`) highlighting, and `"Did you mean...?"` hints.
 pub fn parse_script(source: &str) -> Result<Program> {
-    let tokens = tokenize(source)?;
-    let mut parser = Parser::new(tokens);
-    parser.parse_program()
+    parse_script_with_diagnostics(source).map_err(|diag| anyhow!("{}", diag.render(source)))
 }
 
 /// Inspects a live REPL input buffer to determine if a control-flow / function / trap

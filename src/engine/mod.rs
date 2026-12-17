@@ -5,11 +5,16 @@
 //! job control, and the OS-level streaming pipeline.
 
 pub mod builtins;
+pub mod debug;
 pub mod expand;
 pub mod jobs;
 pub mod pipeline;
 pub mod value;
 
+use crate::engine::debug::{
+    describe_statement, pipeline_is_mutating, prompt_debug_step, DebugPromptAction, DebugState,
+    ExecutionMode,
+};
 use crate::engine::expand::{
     contains_glob_meta, expand_braces, expand_glob, expand_tilde, interpolate_template,
 };
@@ -23,9 +28,10 @@ use crate::os::{current_platform, OsPlatform};
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
 pub struct UserFunction {
@@ -63,6 +69,10 @@ pub struct Engine {
     pub cancel_flag: Arc<AtomicBool>,
     /// True when attached to an interactive REPL TTY.
     pub interactive_mode: bool,
+    /// Execution mode & telemetry for `--dry-run`, `--trace`, and `hsb debug`.
+    pub debug: DebugState,
+    /// Optional redirected stdout sink for concurrent user-function pipeline stages.
+    pub(crate) output_override: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     in_trap_handler: bool,
     exit_trap_executed: bool,
 }
@@ -87,9 +97,50 @@ impl Engine {
             platform: current_platform(),
             cancel_flag: Arc::new(AtomicBool::new(false)),
             interactive_mode: false,
+            debug: DebugState::default(),
+            output_override: None,
             in_trap_handler: false,
             exit_trap_executed: false,
         }
+    }
+
+    pub fn set_execution_mode(&mut self, mode: ExecutionMode) {
+        self.debug = DebugState::new(mode);
+    }
+
+    /// Clones execution context (scopes, functions, traps, cwd, cancel flag) for concurrent
+    /// user-function pipeline stages and cohesive background command chains.
+    pub fn clone_for_subshell(&self) -> Self {
+        Self {
+            scopes: self.scopes.clone(),
+            functions: self.functions.clone(),
+            traps: self.traps.clone(),
+            cwd: self.cwd.clone(),
+            last_exit_code: self.last_exit_code,
+            last_return_value: self.last_return_value.clone(),
+            jobs: JobTable::new(),
+            platform: current_platform(),
+            cancel_flag: self.cancel_flag.clone(),
+            interactive_mode: false,
+            debug: DebugState::new(match self.debug.mode {
+                ExecutionMode::StepDebug => ExecutionMode::Normal,
+                other => other,
+            }),
+            output_override: self.output_override.clone(),
+            in_trap_handler: self.in_trap_handler,
+            exit_trap_executed: false,
+        }
+    }
+
+    /// Flattens lexical scopes (inner scopes shadowing outer scopes) for debugger inspection.
+    pub fn flatten_vars(&self) -> BTreeMap<String, Value> {
+        let mut flat = BTreeMap::new();
+        for scope in &self.scopes {
+            for (k, v) in scope {
+                flat.insert(k.clone(), v.clone());
+            }
+        }
+        flat
     }
 
     pub fn set_interactive(&mut self, interactive: bool) -> Result<()> {
@@ -192,6 +243,76 @@ impl Engine {
     }
 
     pub fn execute_statement(&mut self, stmt: &Statement) -> Result<ControlFlowSignal> {
+        self.debug.step_count += 1;
+        let summary = describe_statement(stmt);
+
+        match self.debug.mode {
+            ExecutionMode::Trace => {
+                self.debug.record_trace(&summary);
+            }
+            ExecutionMode::StepDebug if !self.debug.continue_running => {
+                let vars = self.flatten_vars();
+                let stdin = io::stdin();
+                let mut reader = stdin.lock();
+                let mut stderr = io::stderr();
+                match prompt_debug_step(
+                    &mut reader,
+                    &mut stderr,
+                    self.debug.step_count,
+                    &summary,
+                    &vars,
+                )? {
+                    DebugPromptAction::Step => {}
+                    DebugPromptAction::Continue => {
+                        self.debug.continue_running = true;
+                    }
+                    DebugPromptAction::Quit => {
+                        return Ok(ControlFlowSignal::Exit(0));
+                    }
+                }
+            }
+            ExecutionMode::DryRun => {
+                match stmt {
+                    Statement::CommandChain(chain)
+                        if pipeline_is_mutating(&chain.first)
+                            || chain.rest.iter().any(|(_, p)| pipeline_is_mutating(p)) =>
+                    {
+                        self.debug.record_dry_run(&format!("Would run: {}", summary));
+                        self.last_exit_code = 0;
+                        return Ok(ControlFlowSignal::None);
+                    }
+                    Statement::SetConfigKey { .. } | Statement::DeleteConfigKey { .. } => {
+                        self.debug.record_dry_run(&format!("Would mutate config: {}", summary));
+                        self.last_exit_code = 0;
+                        return Ok(ControlFlowSignal::None);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+
+        let sig = self.execute_statement_inner(stmt)?;
+
+        if self.debug.mode == ExecutionMode::Trace {
+            match stmt {
+                Statement::SetVar { name, .. } | Statement::ExportEnv { name, .. } => {
+                    if let Some(val) = self.get_var(name) {
+                        self.debug.record_trace(&format!("var {} = {}", name, val));
+                    }
+                }
+                Statement::CommandChain(_) => {
+                    self.debug
+                        .record_trace(&format!("exit_code = {}", self.last_exit_code));
+                }
+                _ => {}
+            }
+        }
+
+        Ok(sig)
+    }
+
+    fn execute_statement_inner(&mut self, stmt: &Statement) -> Result<ControlFlowSignal> {
         match stmt {
             Statement::SetVar { name, value } => {
                 let val = self.eval_expr(value)?;
