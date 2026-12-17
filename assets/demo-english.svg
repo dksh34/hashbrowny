@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510">
+  <defs>
+    <linearGradient id="hdrAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 13px; }
+      .mono-sm { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 11.5px; }
+      .mono-xs { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 10.5px; }
+      .sans { font-family: system-ui,-apple-system,'Segoe UI',Inter,Roboto,sans-serif; }
+      
+    </style>
+  </defs>
+  <rect x="0" y="0" width="960" height="510" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <path d="M1.5 14 Q1.5 1.5 14 1.5 H946 Q958.5 1.5 958.5 14 V38 H1.5 Z" fill="#161B22"/>
+  <line x1="1" y1="38.5" x2="959" y2="38.5" stroke="#21262D" stroke-width="1"/>
+  <circle cx="24" cy="20" r="6" fill="#FF5F56"/>
+  <circle cx="44" cy="20" r="6" fill="#FFBD2E"/>
+  <circle cx="64" cy="20" r="6" fill="#27C93F"/>
+  <text x="480" y="24" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#8B949E">100% Pure Structured English — Zero SQL, Zero Cryptic Flags</text>
+
+<rect x="20" y="52" width="920" height="156" rx="8" fill="#161B22" stroke="#30363D"/>
+<text x="36" y="78" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">get rows from database &quot;app.db&quot; table &quot;users&quot; where age is greater than 18</tspan></text>
+<text x="46" y="104" xml:space="preserve" class="mono" fill="#58A6FF" font-weight="700">name   age  role     </text>
+<text x="46" y="124" xml:space="preserve" class="mono" fill="#30363D" font-weight="400">-----  ---  ---------</text>
+<text x="46" y="144" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">Alice  29   engineer </text>
+<text x="46" y="164" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">Maya   34   architect</text>
+<rect x="20" y="218" width="920" height="128" rx="8" fill="#161B22" stroke="#30363D"/>
+<text x="36" y="244" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">snapshot folder &quot;src&quot; as &quot;v1&quot;; list snapshots</tspan></text>
+<text x="46" y="270" xml:space="preserve" class="mono" fill="#58A6FF" font-weight="700">name  created_at  files  total_bytes</text>
+<text x="46" y="290" xml:space="preserve" class="mono" fill="#30363D" font-weight="400">----  ----------  -----  -----------</text>
+<text x="46" y="310" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">v1    1797524319  2      49         </text>
+<rect x="20" y="356" width="920" height="106" rx="8" fill="#161B22" stroke="#F59E0B"/>
+<text x="36" y="384" class="mono"><tspan fill="#3FB950" font-weight="700">$</tspan> <tspan fill="#FBBF24">hsb translate</tspan> <tspan fill="#A5D6FF">"grep -rn error ./logs | sort | uniq"</tspan></text>
+<text x="46" y="416" class="mono" fill="#58A6FF" font-weight="600">→ find text &quot;error&quot; in &quot;./logs&quot; then sort lines then remove duplicate lines</text>
+<text x="46" y="442" class="mono-xs" fill="#8B949E">Migrate any legacy .sh or .ps1 script via `hsb import legacy.sh -o deploy.hsb`</text>
+<rect x="1" y="476" width="958" height="33" fill="#161B22"/>
+<line x1="1" y1="476" x2="959" y2="476" stroke="#21262D"/>
+<text x="24" y="497" class="mono-xs" fill="#8B949E">Parameterized SQLite English Engine • Deduplicated SHA-256 Snapshots • Bash/PowerShell Importer</text>
+</svg>

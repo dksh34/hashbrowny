@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <linearGradient id="hdrAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 13px; }
+      .mono-sm { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 11.5px; }
+      .mono-xs { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 10.5px; }
+      .sans { font-family: system-ui,-apple-system,'Segoe UI',Inter,Roboto,sans-serif; }
+      
+      @keyframes tuiF1 { 0%, 30% { opacity: 1; } 33%, 97% { opacity: 0; } 100% { opacity: 1; } }
+      @keyframes tuiF2 { 0%, 30% { opacity: 0; } 33%, 63% { opacity: 1; } 66%, 100% { opacity: 0; } }
+      @keyframes tuiF3 { 0%, 63% { opacity: 0; } 66%, 97% { opacity: 1; } 100% { opacity: 0; } }
+      .frame-1 { animation: tuiF1 15s ease-in-out infinite; }
+      .frame-2 { animation: tuiF2 15s ease-in-out infinite; }
+      .frame-3 { animation: tuiF3 15s ease-in-out infinite; }
+    
+    </style>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <path d="M1.5 14 Q1.5 1.5 14 1.5 H946 Q958.5 1.5 958.5 14 V38 H1.5 Z" fill="#161B22"/>
+  <line x1="1" y1="38.5" x2="959" y2="38.5" stroke="#21262D" stroke-width="1"/>
+  <circle cx="24" cy="20" r="6" fill="#FF5F56"/>
+  <circle cx="44" cy="20" r="6" fill="#FFBD2E"/>
+  <circle cx="64" cy="20" r="6" fill="#27C93F"/>
+  <text x="480" y="24" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#8B949E">Hashbrowny 3-in-1 Mouse + Keyboard TUI Suite (F1–F4)</text>
+
+<g class="frame-1">
+<rect x="12" y="46" width="936" height="28" rx="6" fill="#141822" stroke="#21262D"/>
+<rect x="20" y="50" width="152" height="20" rx="4" fill="#FBBF24"/>
+<text x="96" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0E0E11">[F1] Cheatsheet</text>
+<rect x="180" y="50" width="190" height="20" rx="4" fill="#232A3A"/>
+<text x="275" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F2] Files &amp; Projects</text>
+<rect x="378" y="50" width="186" height="20" rx="4" fill="#232A3A"/>
+<text x="471" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F3] Mission Control</text>
+<rect x="572" y="50" width="190" height="20" rx="4" fill="#232A3A"/>
+<text x="667" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F4] Predictive Studio</text>
+<rect x="794" y="50" width="144" height="20" rx="4" fill="#30363D"/>
+<text x="866" y="64" text-anchor="middle" class="mono-xs" fill="#F0F6FC">[Esc/Ctrl+Q] Exit</text>
+<rect x="12" y="82" width="936" height="36" rx="6" fill="#161B22" stroke="#FBBF24" stroke-width="1.2"/>
+<text x="26" y="105" class="mono" fill="#F0F6FC">Search Command Atlas (252 specs): <tspan fill="#79C0FF">cat:devops</tspan> docker<tspan fill="#FBBF24">_</tspan></text>
+<rect x="12" y="126" width="220" height="370" rx="6" fill="#161B22" stroke="#30363D"/>
+<text x="26" y="152" class="mono-sm" fill="#8B949E" font-weight="400">  All</text>
+<text x="218" y="152" text-anchor="end" class="mono-xs" fill="#C9D1D9">252</text>
+<text x="26" y="178" class="mono-sm" fill="#8B949E" font-weight="400">  Files &amp; Text</text>
+<text x="218" y="178" text-anchor="end" class="mono-xs" fill="#C9D1D9">41</text>
+<text x="26" y="204" class="mono-sm" fill="#8B949E" font-weight="400">  Data &amp; DB</text>
+<text x="218" y="204" text-anchor="end" class="mono-xs" fill="#C9D1D9">24</text>
+<rect x="18" y="216" width="208" height="22" rx="4" fill="#1F6FEB"/>
+<text x="26" y="230" class="mono-sm" fill="#FFFFFF" font-weight="700">▸ DevOps &amp; Docker</text>
+<text x="218" y="230" text-anchor="end" class="mono-xs" fill="#C9D1D9">31</text>
+<text x="26" y="256" class="mono-sm" fill="#8B949E" font-weight="400">  Kubernetes</text>
+<text x="218" y="256" text-anchor="end" class="mono-xs" fill="#C9D1D9">10</text>
+<text x="26" y="282" class="mono-sm" fill="#8B949E" font-weight="400">  Network &amp; DNS</text>
+<text x="218" y="282" text-anchor="end" class="mono-xs" fill="#C9D1D9">22</text>
+<text x="26" y="308" class="mono-sm" fill="#8B949E" font-weight="400">  System &amp; OS</text>
+<text x="218" y="308" text-anchor="end" class="mono-xs" fill="#C9D1D9">64</text>
+<text x="26" y="334" class="mono-sm" fill="#8B949E" font-weight="400">  Projects &amp; Web</text>
+<text x="218" y="334" text-anchor="end" class="mono-xs" fill="#C9D1D9">27</text>
+<text x="26" y="360" class="mono-sm" fill="#8B949E" font-weight="400">  Security &amp; Crypto</text>
+<text x="218" y="360" text-anchor="end" class="mono-xs" fill="#C9D1D9">18</text>
+<text x="26" y="386" class="mono-sm" fill="#8B949E" font-weight="400">  Interactive &amp; Test</text>
+<text x="218" y="386" text-anchor="end" class="mono-xs" fill="#C9D1D9">16</text>
+<rect x="240" y="126" width="330" height="370" rx="6" fill="#161B22" stroke="#30363D"/>
+<rect x="246" y="137" width="318" height="44" rx="5" fill="#203048" stroke="#388BFD" stroke-width="1"/>
+<text x="256" y="152" class="mono-sm" font-weight="700" fill="#FBBF24">with docker and launch</text>
+<text x="256" y="170" class="mono-xs" fill="#8B949E">Install image &amp; map port 5000</text>
+<text x="256" y="208" class="mono-sm" font-weight="700" fill="#F0F6FC">containerize project</text>
+<text x="256" y="226" class="mono-xs" fill="#8B949E">Auto Dockerfile &amp; launch</text>
+<text x="256" y="264" class="mono-sm" font-weight="700" fill="#F0F6FC">show container stats</text>
+<text x="256" y="282" class="mono-xs" fill="#8B949E">Structured Record metrics</text>
+<text x="256" y="320" class="mono-sm" font-weight="700" fill="#F0F6FC">generate stack file for</text>
+<text x="256" y="338" class="mono-xs" fill="#8B949E">Scaffold compose stack</text>
+<text x="256" y="376" class="mono-sm" font-weight="700" fill="#F0F6FC">build image</text>
+<text x="256" y="394" class="mono-xs" fill="#8B949E">Build container image from dir</text>
+<rect x="578" y="126" width="370" height="370" rx="6" fill="#161B22" stroke="#58A6FF"/>
+<text x="594" y="152" class="sans" font-size="12" font-weight="700" fill="#58A6FF">Inspector &amp; Live Runner</text>
+<text x="594" y="178" class="mono-xs" fill="#FBBF24">Syntax: install "&lt;image&gt;" with docker...</text>
+<text x="594" y="200" class="mono-xs" fill="#8B949E">Linux/macOS/Win: docker / podman CLI</text>
+<rect x="594" y="216" width="338" height="24" rx="4" fill="#0D1117" stroke="#30363D"/>
+<text x="604" y="232" class="mono-xs" fill="#F0F6FC">image [String]: nginx_</text>
+<rect x="594" y="246" width="338" height="24" rx="4" fill="#0D1117" stroke="#30363D"/>
+<text x="604" y="262" class="mono-xs" fill="#F0F6FC">port [Port]: 5000</text>
+<rect x="594" y="286" width="120" height="24" rx="4" fill="#3FB950"/>
+<text x="654" y="302" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Run Command ]</text>
+<rect x="722" y="286" width="124" height="24" rx="4" fill="#58A6FF"/>
+<text x="784" y="302" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Send to REPL ]</text>
+<rect x="854" y="286" width="76" height="24" rx="4" fill="#30363D"/>
+<text x="892" y="302" text-anchor="middle" class="mono-xs" font-weight="700" fill="#F0F6FC">[ Copy ]</text>
+<rect x="594" y="324" width="338" height="156" rx="4" fill="#0D1117" stroke="#21262D"/>
+<text x="604" y="346" class="mono-xs" fill="#3FB950">✓ Launching container nginx on :5000</text>
+</g>
+<g class="frame-2">
+<rect x="12" y="46" width="936" height="28" rx="6" fill="#141822" stroke="#21262D"/>
+<rect x="20" y="50" width="152" height="20" rx="4" fill="#232A3A"/>
+<text x="96" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F1] Cheatsheet</text>
+<rect x="180" y="50" width="190" height="20" rx="4" fill="#FBBF24"/>
+<text x="275" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0E0E11">[F2] Files &amp; Projects</text>
+<rect x="378" y="50" width="186" height="20" rx="4" fill="#232A3A"/>
+<text x="471" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F3] Mission Control</text>
+<rect x="572" y="50" width="190" height="20" rx="4" fill="#232A3A"/>
+<text x="667" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F4] Predictive Studio</text>
+<rect x="794" y="50" width="144" height="20" rx="4" fill="#30363D"/>
+<text x="866" y="64" text-anchor="middle" class="mono-xs" fill="#F0F6FC">[Esc/Ctrl+Q] Exit</text>
+<rect x="12" y="82" width="768" height="32" rx="6" fill="#161B22" stroke="#30363D"/>
+<text x="26" y="102" class="mono-sm" fill="#8B949E">~/Projects/<tspan fill="#58A6FF" text-decoration="underline">Hashbrown</tspan>/<tspan fill="#58A6FF" text-decoration="underline">examples</tspan>/</text>
+<rect x="788" y="82" width="160" height="32" rx="6" fill="#3FB950"/>
+<text x="868" y="102" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Projects ] (5)</text>
+<rect x="12" y="122" width="380" height="326" rx="6" fill="#161B22" stroke="#30363D"/>
+<text x="26" y="148" class="mono-sm" fill="#C9D1D9">📁 ..</text>
+<text x="26" y="174" class="mono-sm" fill="#C9D1D9">📁 src/</text>
+<text x="26" y="200" class="mono-sm" fill="#C9D1D9">📁 assets/</text>
+<text x="26" y="226" class="mono-sm" fill="#C9D1D9">📄 Cargo.toml (3.2 KB)</text>
+<rect x="18" y="238" width="368" height="22" rx="4" fill="#1F6FEB"/>
+<text x="26" y="252" class="mono-sm" fill="#FFFFFF">📄 examples/showcase.hsb (837 B)</text>
+<text x="26" y="278" class="mono-sm" fill="#C9D1D9">📄 examples/tour.hsb (1.0 KB)</text>
+<rect x="400" y="122" width="548" height="326" rx="6" fill="#161B22" stroke="#58A6FF"/>
+<text x="416" y="146" class="sans" font-size="12" font-weight="700" fill="#58A6FF">Preview: showcase.hsb</text>
+<text x="416" y="170" xml:space="preserve" class="mono-xs" fill="#8B949E" font-weight="400">#!/usr/local/bin/hsb</text>
+<text x="416" y="189" xml:space="preserve" class="mono-xs" fill="#8B949E" font-weight="400"># Hashbrowny (hsb) Phase 1 Showcase Script</text>
+<text x="416" y="208" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400"></text>
+<text x="416" y="227" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">on exit do</text>
+<text x="416" y="246" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">    show &quot; Showcase script completed cleanly.&quot;</text>
+<text x="416" y="265" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">end</text>
+<text x="416" y="284" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400"></text>
+<text x="416" y="303" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">please set greeting to &quot;Welcome to Hashbrowny&quot;</text>
+<text x="416" y="322" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">set version to 1</text>
+<text x="416" y="341" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">show &quot;{greeting} Phase {version}!&quot;</text>
+<text x="416" y="360" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400"></text>
+<text x="416" y="379" xml:space="preserve" class="mono-xs" fill="#8B949E" font-weight="400"># Lists and maps</text>
+<text x="416" y="398" xml:space="preserve" class="mono-xs" fill="#C9D1D9" font-weight="400">set stages to [&quot;grammar&quot;, &quot;engine&quot;, &quot;repl&quot;, &quot;os&quot;]</text>
+<rect x="12" y="458" width="174" height="24" rx="4" fill="#3FB950"/>
+<text x="99" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Start Project :5000 ]</text>
+<rect x="194" y="458" width="130" height="24" rx="4" fill="#58A6FF"/>
+<text x="259" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Containerize ]</text>
+<rect x="332" y="458" width="108" height="24" rx="4" fill="#FBBF24"/>
+<text x="386" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Snapshot ]</text>
+<rect x="448" y="458" width="108" height="24" rx="4" fill="#79C0FF"/>
+<text x="502" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Compress ]</text>
+<rect x="564" y="458" width="122" height="24" rx="4" fill="#FF7B72"/>
+<text x="625" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Safe Trash ]</text>
+<rect x="694" y="458" width="132" height="24" rx="4" fill="#D2A8FF"/>
+<text x="760" y="474" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Hash SHA-256 ]</text>
+</g>
+<g class="frame-3">
+<rect x="12" y="46" width="936" height="28" rx="6" fill="#141822" stroke="#21262D"/>
+<rect x="20" y="50" width="152" height="20" rx="4" fill="#232A3A"/>
+<text x="96" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F1] Cheatsheet</text>
+<rect x="180" y="50" width="190" height="20" rx="4" fill="#232A3A"/>
+<text x="275" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F2] Files &amp; Projects</text>
+<rect x="378" y="50" width="186" height="20" rx="4" fill="#FBBF24"/>
+<text x="471" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0E0E11">[F3] Mission Control</text>
+<rect x="572" y="50" width="190" height="20" rx="4" fill="#232A3A"/>
+<text x="667" y="64" text-anchor="middle" class="mono-xs" font-weight="700" fill="#E6EDF3">[F4] Predictive Studio</text>
+<rect x="794" y="50" width="144" height="20" rx="4" fill="#30363D"/>
+<text x="866" y="64" text-anchor="middle" class="mono-xs" fill="#F0F6FC">[Esc/Ctrl+Q] Exit</text>
+<rect x="16" y="84" width="170" height="22" rx="4" fill="#58A6FF"/>
+<text x="101" y="99" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">Processes &amp; Ports</text>
+<rect x="194" y="84" width="194" height="22" rx="4" fill="#30363D"/>
+<text x="291" y="99" text-anchor="middle" class="mono-xs" font-weight="700" fill="#F0F6FC">Containers &amp; Cluster</text>
+<rect x="396" y="84" width="174" height="22" rx="4" fill="#30363D"/>
+<text x="483" y="99" text-anchor="middle" class="mono-xs" font-weight="700" fill="#F0F6FC">Snapshots &amp; Tasks</text>
+<rect x="578" y="84" width="200" height="22" rx="4" fill="#30363D"/>
+<text x="678" y="99" text-anchor="middle" class="mono-xs" font-weight="700" fill="#F0F6FC">Vault, Config &amp; Notes</text>
+<rect x="16" y="114" width="128" height="22" rx="4" fill="#FF7B72"/>
+<text x="80" y="129" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Kill Process ]</text>
+<rect x="152" y="114" width="114" height="22" rx="4" fill="#FBBF24"/>
+<text x="209" y="129" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Free Port ]</text>
+<rect x="274" y="114" width="98" height="22" rx="4" fill="#58A6FF"/>
+<text x="323" y="129" text-anchor="middle" class="mono-xs" font-weight="700" fill="#0D1117">[ Refresh ]</text>
+<rect x="12" y="146" width="936" height="350" rx="6" fill="#161B22" stroke="#30363D"/>
+<rect x="18" y="164" width="924" height="24" rx="4" fill="#1F6FEB"/>
+<text x="28" y="178" class="mono-sm" fill="#79C0FF">[Port     ]</text>
+<text x="150" y="178" class="mono-sm" font-weight="700" fill="#FFFFFF">:5000 (tcp)</text>
+<text x="450" y="178" class="mono-sm" fill="#C9D1D9">hsb @ 127.0.0.1</text>
+<text x="28" y="212" class="mono-sm" fill="#79C0FF">[Port     ]</text>
+<text x="150" y="212" class="mono-sm" font-weight="700" fill="#FFFFFF">:7474 (tcp)</text>
+<text x="450" y="212" class="mono-sm" fill="#C9D1D9">hsb playground @ 127.0.0.1</text>
+<text x="28" y="246" class="mono-sm" fill="#79C0FF">[Process  ]</text>
+<text x="150" y="246" class="mono-sm" font-weight="700" fill="#FFFFFF">rust-analyzer (PID 4182)</text>
+<text x="450" y="246" class="mono-sm" fill="#C9D1D9">Sleeping • 412.6 MB</text>
+<text x="28" y="280" class="mono-sm" fill="#79C0FF">[Process  ]</text>
+<text x="150" y="280" class="mono-sm" font-weight="700" fill="#FFFFFF">hsb (PID 5012)</text>
+<text x="450" y="280" class="mono-sm" fill="#C9D1D9">Running • 18.2 MB</text>
+<text x="28" y="314" class="mono-sm" fill="#79C0FF">[Container]</text>
+<text x="150" y="314" class="mono-sm" font-weight="700" fill="#FFFFFF">nginx-5000</text>
+<text x="450" y="314" class="mono-sm" fill="#C9D1D9">CPU 0.42% | Mem 18.4MiB</text>
+<text x="28" y="348" class="mono-sm" fill="#79C0FF">[Snapshot ]</text>
+<text x="150" y="348" class="mono-sm" font-weight="700" fill="#FFFFFF">release-v7</text>
+<text x="450" y="348" class="mono-sm" fill="#C9D1D9">14 files • 48,120 bytes</text>
+</g>
+<rect x="1" y="506" width="958" height="33" fill="#161B22"/>
+<line x1="1" y1="506" x2="959" y2="506" stroke="#21262D"/>
+<text x="24" y="527" class="mono-xs" fill="#8B949E">Click any F1-F4 tab or UI button • Mouse Wheel Scroll • Clean EnableMouseCapture/DisableMouseCapture Guard</text>
+</svg>

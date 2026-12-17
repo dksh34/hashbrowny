@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520">
+  <defs>
+    <linearGradient id="hdrAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 13px; }
+      .mono-sm { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 11.5px; }
+      .mono-xs { font-family: 'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace; font-size: 10.5px; }
+      .sans { font-family: system-ui,-apple-system,'Segoe UI',Inter,Roboto,sans-serif; }
+      
+      @keyframes autoScene1 {
+        0%, 46% { opacity: 1; }
+        50%, 96% { opacity: 0; }
+        100% { opacity: 1; }
+      }
+      @keyframes autoScene2 {
+        0%, 46% { opacity: 0; }
+        50%, 96% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      .scene-1 { animation: autoScene1 15s ease-in-out infinite; }
+      .scene-2 { animation: autoScene2 15s ease-in-out infinite; }
+    
+    </style>
+  </defs>
+  <rect x="0" y="0" width="960" height="520" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <path d="M1.5 14 Q1.5 1.5 14 1.5 H946 Q958.5 1.5 958.5 14 V38 H1.5 Z" fill="#161B22"/>
+  <line x1="1" y1="38.5" x2="959" y2="38.5" stroke="#21262D" stroke-width="1"/>
+  <circle cx="24" cy="20" r="6" fill="#FF5F56"/>
+  <circle cx="44" cy="20" r="6" fill="#FFBD2E"/>
+  <circle cx="64" cy="20" r="6" fill="#27C93F"/>
+  <text x="480" y="24" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#8B949E">Project Autopilot &amp; DevOps Port 5000 — Interactive Demo</text>
+
+<g class="scene-1">
+<rect x="738" y="9" width="204" height="22" rx="6" fill="#3FB950" fill-opacity="0.16" stroke="#3FB950"/>
+<text x="840" y="24" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#56D364">1/2  Project Autopilot</text>
+</g>
+<g class="scene-2">
+<rect x="738" y="9" width="204" height="22" rx="6" fill="#BC8CFF" fill-opacity="0.16" stroke="#BC8CFF"/>
+<text x="840" y="24" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#D2A8FF">2/2  Docker :5000 &amp; QR</text>
+</g>
+<g class="scene-1">
+<text x="24" y="68" class="mono-sm" fill="#8B949E"># Launched from ~ (outside any repo): auto-scans projects &amp; binds PORT=5000</text>
+<text x="24" y="96" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">start project</tspan></text>
+<rect x="24" y="114" width="912" height="350" rx="8" fill="#161B22" stroke="#21262D"/>
+<text x="40" y="142" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">Switched to project &#x27;~/Projects/core-engine&#x27;</text>
+<text x="40" y="164" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">Starting rust project &#x27;core-engine&#x27; on port 5000 (cargo run)</text>
+<text x="40" y="186" xml:space="preserve" class="mono" fill="#C9D1D9" font-weight="400">PORT=5000 FLASK_RUN_PORT=5000 UVICORN_PORT=5000 APP_PORT=5000</text>
+</g>
+<g class="scene-2">
+<text x="24" y="68" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">install &quot;nginx&quot; with docker and launch on port 5000</tspan></text>
+<text x="40" y="92" xml:space="preserve" class="mono-sm" fill="#C9D1D9" font-weight="400">Launched &#x27;nginx&#x27; on port 5000 (7c4f21a9e3b8 (listening on 0.0.0.0:5000-&gt;5000/tcp))</text>
+<text x="24" y="160" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">show container stats</tspan></text>
+<rect x="24" y="172" width="520" height="86" rx="8" fill="#161B22" stroke="#21262D"/>
+<text x="38" y="198" xml:space="preserve" class="mono-sm" fill="#58A6FF" font-weight="700">name        memory          cpu    net_io         pids</text>
+<text x="38" y="218" xml:space="preserve" class="mono-sm" fill="#30363D" font-weight="400">----------  --------------  -----  -------------  ----</text>
+<text x="38" y="238" xml:space="preserve" class="mono-sm" fill="#C9D1D9" font-weight="400">nginx-5000  18.4MiB / 8GiB  0.42%  4.2kB / 1.9kB  3   </text>
+<text x="24" y="288" class="mono"><tspan fill="#F59E0B" font-weight="700">hsb</tspan> <tspan fill="#3FB950" font-weight="700">&gt;</tspan> <tspan fill="#F0F6FC">generate qr code for &quot;https://github.com/dksh34/hashbrowny&quot;</tspan></text>
+<rect x="572" y="172" width="364" height="300" rx="10" fill="#161B22" stroke="#30363D"/>
+<text x="754" y="196" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#FBBF24">Zero-Dep Pure-Rust QR Output</text>
+<text x="646" y="216.0" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █▀▀▀▀▀█  ▀▄▄█▀█▄██▀█▄ █▀▀▀▀▀█  </text>
+<text x="646" y="227.2" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █ ███ █ ▀██▄▀██ █ ▀██ █ ███ █  </text>
+<text x="646" y="238.4" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █ ▀▀▀ █  ▄▀  ▄▀█   █▄ █ ▀▀▀ █  </text>
+<text x="646" y="249.6" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀▀▀▀▀▀▀ █▄█ █▄█ █▄█ ▀ ▀▀▀▀▀▀▀  </text>
+<text x="646" y="260.8" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀▀█▄▀▀▀▀▀ ██  █▀███▀█▀█  ▄▀ ▄  </text>
+<text x="646" y="272.0" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▄██▄▀▄▀ █▀ ▄ ▀  ▄▄ ▄█▀▀▄█ ▀█▀  </text>
+<text x="646" y="283.2" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">   █▄▄  ▀▀▀▄ ▄█▄  ▄▀▀ ███  █ ▀█  </text>
+<text x="646" y="294.4" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀█▄ ▀ ▀  ██▀█▄█ ▄█▄ ▄▄█ ▀█ █▀  </text>
+<text x="646" y="305.6" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀▄▄  ▀▀▀ █ █  █▀█▀ ▀▀▄█▀ █▄▀█  </text>
+<text x="646" y="316.8" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀▄▀▀█▀▀▀██ ▄ ▀  ▀▄▀▄▄█▄██▄ █▀  </text>
+<text x="646" y="328.0" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀ ▀▀  ▀ ▄▄▄▄█▄  ▄█ ██▀▀▀█ ▄▄▄  </text>
+<text x="646" y="339.2" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █▀▀▀▀▀█ █▄▄▀█▄█ ▀▄█▀█ ▀ ██ █▀  </text>
+<text x="646" y="350.4" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █ ███ █ ▀▀▀█  █ ██▄ █▀▀██ ▄██  </text>
+<text x="646" y="361.6" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  █ ▀▀▀ █ █▀▄▄ ▀ ▄▀███▄▄ ▀█▀ ▄▀  </text>
+<text x="646" y="372.8" xml:space="preserve" font-family="'JetBrains Mono','Fira Code','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace" font-size="10.5" fill="#FAFAFA">  ▀▀▀▀▀▀▀ ▀▀▀ ▀  ▀▀▀ ▀▀▀ ▀▀  ▀▀</text>
+<text x="38" y="328" class="mono-sm" fill="#3FB950">✓ Scanned live Unicode QR blocks rendered in terminal</text>
+<text x="38" y="352" class="mono-sm" fill="#8B949E">Tip: append saving to "repo.svg" for vector export.</text>
+</g>
+<rect x="1" y="486" width="958" height="33" fill="#161B22"/>
+<line x1="1" y1="486" x2="959" y2="486" stroke="#21262D"/>
+<text x="24" y="507" class="mono-xs" fill="#8B949E">Default Port 5000 Autopilot • Docker/Podman/Compose Wrapper • Native Vector QR</text>
+</svg>
