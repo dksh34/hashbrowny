@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser as ClapParser, Subcommand};
 use hashbrowny::compiler::{compile_program, compile_source, TargetShell};
+use hashbrowny::engine::debug::ExecutionMode;
 use hashbrowny::engine::value::Value;
 use hashbrowny::engine::Engine;
 use hashbrowny::grammar::parse_script;
@@ -42,6 +43,14 @@ struct Cli {
     /// Validate `.hsb` syntax without executing
     #[arg(long = "check")]
     check: bool,
+
+    /// Simulate execution safely without performing filesystem/OS/process/registry mutations
+    #[arg(long = "dry-run")]
+    dry_run: bool,
+
+    /// Print timestamped step execution, variable mutations, and exit codes
+    #[arg(long = "trace")]
+    trace: bool,
 
     /// Transpile the script to POSIX Bash and print to stdout
     #[arg(long = "to-bash")]
@@ -103,6 +112,11 @@ enum PkgCommand {
     },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
+    /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
+    Debug {
+        /// Path to the `.hsb` script to debug
+        script: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -167,11 +181,32 @@ fn try_main() -> Result<i32> {
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;
             }
+            PkgCommand::Debug { script } => {
+                let raw = fs::read_to_string(&script)
+                    .with_context(|| format!("Failed to read '{}'", script.display()))?;
+                let program = parse_script(&raw)
+                    .with_context(|| format!("Syntax error in '{}'", script.display()))?;
+                let mut engine = Engine::new();
+                engine.set_var(
+                    "ARG0".to_string(),
+                    Value::String(script.to_string_lossy().into_owned()),
+                );
+                engine.set_execution_mode(ExecutionMode::StepDebug);
+                engine.install_signal_handlers()?;
+                let code = engine.execute_program(&program)?;
+                engine.run_exit_trap()?;
+                return Ok(code);
+            }
         }
         return Ok(0);
     }
 
     let mut engine = Engine::new();
+    if cli.dry_run {
+        engine.set_execution_mode(ExecutionMode::DryRun);
+    } else if cli.trace {
+        engine.set_execution_mode(ExecutionMode::Trace);
+    }
 
     // Populate script arguments (`ARGS` list + `ARG0`, `ARG1`, ...)
     let mut arg_values = Vec::new();
@@ -186,21 +221,13 @@ fn try_main() -> Result<i32> {
     engine.set_var("ARGS".to_string(), Value::List(arg_values));
 
     // Mode 1: `-c "..."` inline command string
-    if let Some(cmd_src) = cli.command {
-        let program = parse_script(&cmd_src)?;
+    if let Some(cmd_src) = cli.command.as_deref() {
+        let program = parse_script(cmd_src)?;
         if cli.dump_ast {
             println!("{:#?}", program);
             return Ok(0);
         }
-        if cli.to_bash || cli.to_ps1 || cli.to_zsh {
-            let target = if cli.to_ps1 {
-                TargetShell::Pwsh
-            } else if cli.to_zsh {
-                TargetShell::Zsh
-            } else {
-                TargetShell::Bash
-            };
-            print!("{}", compile_program(&program, target)?);
+        if maybe_emit_transpiled(&cli, &program)? {
             return Ok(0);
         }
         if cli.check {
@@ -213,8 +240,8 @@ fn try_main() -> Result<i32> {
     }
 
     // Mode 2: `hsb script.hsb`
-    if let Some(script_path) = cli.script {
-        let raw = fs::read_to_string(&script_path)
+    if let Some(script_path) = cli.script.as_ref() {
+        let raw = fs::read_to_string(script_path)
             .with_context(|| format!("Failed to read script '{}'", script_path.display()))?;
         let program = parse_script(&raw)
             .with_context(|| format!("Syntax error in '{}'", script_path.display()))?;
@@ -223,15 +250,7 @@ fn try_main() -> Result<i32> {
             println!("{:#?}", program);
             return Ok(0);
         }
-        if cli.to_bash || cli.to_ps1 || cli.to_zsh {
-            let target = if cli.to_ps1 {
-                TargetShell::Pwsh
-            } else if cli.to_zsh {
-                TargetShell::Zsh
-            } else {
-                TargetShell::Bash
-            };
-            print!("{}", compile_program(&program, target)?);
+        if maybe_emit_transpiled(&cli, &program)? {
             return Ok(0);
         }
         if cli.check {
@@ -264,6 +283,9 @@ fn try_main() -> Result<i32> {
         println!("{:#?}", program);
         return Ok(0);
     }
+    if maybe_emit_transpiled(&cli, &program)? {
+        return Ok(0);
+    }
     if cli.check {
         return Ok(0);
     }
@@ -271,4 +293,22 @@ fn try_main() -> Result<i32> {
     let code = engine.execute_program(&program)?;
     engine.run_exit_trap()?;
     Ok(code)
+}
+
+fn maybe_emit_transpiled(
+    cli: &Cli,
+    program: &hashbrowny::grammar::ast::Program,
+) -> Result<bool> {
+    if cli.to_bash || cli.to_ps1 || cli.to_zsh {
+        let target = if cli.to_ps1 {
+            TargetShell::Pwsh
+        } else if cli.to_zsh {
+            TargetShell::Zsh
+        } else {
+            TargetShell::Bash
+        };
+        print!("{}", compile_program(program, target)?);
+        return Ok(true);
+    }
+    Ok(false)
 }
