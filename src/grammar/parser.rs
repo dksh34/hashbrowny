@@ -2544,6 +2544,35 @@ impl Parser {
                 Ok(CommandKind::SpotlightSearch { query, directory })
             }
 
+            // `open cheatsheet` | `open file explorer` (`open files`) | `open mission control` (`open hub` / `open control`)
+            "open" if self.peek_n_word_ci(1, "cheatsheet") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::OpenCheatsheet)
+            }
+            "open" if self.peek_n_word_ci(1, "files")
+                || (self.peek_n_word_ci(1, "file") && self.peek_n_word_ci(2, "explorer")) =>
+            {
+                self.advance();
+                if self.consume_word_ci("file") {
+                    let _ = self.consume_word_ci("explorer");
+                } else {
+                    self.advance();
+                }
+                Ok(CommandKind::OpenFileExplorer)
+            }
+            "open" if self.peek_n_word_ci(1, "hub")
+                || self.peek_n_word_ci(1, "control")
+                || (self.peek_n_word_ci(1, "mission") && self.peek_n_word_ci(2, "control")) =>
+            {
+                self.advance();
+                if self.consume_word_ci("mission") {
+                    let _ = self.consume_word_ci("control");
+                } else {
+                    self.advance();
+                }
+                Ok(CommandKind::OpenMissionControl)
+            }
             // `open project ["<name_or_path>"]` | `open app "<name>"` | `open url "<url>"` (falls back to `open` binary/shim otherwise)
             "open" if self.peek_n_word_ci(1, "project") => {
                 self.advance();

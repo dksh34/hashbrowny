@@ -161,6 +161,13 @@ enum PkgCommand {
         /// Path to the `.hsb` script to debug
         script: PathBuf,
     },
+    /// Open the interactive Google/YouTube-style Command Atlas (`F1`–`F4` TUI suite)
+    Cheatsheet,
+    /// Open the interactive File, Code & Project Commander (`F1`–`F4` TUI suite)
+    Files,
+    /// Open the interactive System, Container, Network & Task Mission Control (`F1`–`F4` TUI suite)
+    #[command(visible_alias = "control")]
+    Hub,
 }
 
 fn main() -> ExitCode {
@@ -281,6 +288,24 @@ fn try_main() -> Result<i32> {
                 engine.install_signal_handlers()?;
                 let code = engine.execute_program(&program)?;
                 engine.run_exit_trap()?;
+                return Ok(code);
+            }
+            PkgCommand::Cheatsheet => {
+                let mut engine = Engine::new();
+                engine.install_signal_handlers()?;
+                let code = hashbrowny::tui::run_cheatsheet(&mut engine)?;
+                return Ok(code);
+            }
+            PkgCommand::Files => {
+                let mut engine = Engine::new();
+                engine.install_signal_handlers()?;
+                let code = hashbrowny::tui::run_files(&mut engine)?;
+                return Ok(code);
+            }
+            PkgCommand::Hub => {
+                let mut engine = Engine::new();
+                engine.install_signal_handlers()?;
+                let code = hashbrowny::tui::run_hub(&mut engine)?;
                 return Ok(code);
             }
         }

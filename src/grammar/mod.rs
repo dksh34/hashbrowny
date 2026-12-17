@@ -398,4 +398,7 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "generate qr code for",
     "show weather for",
     "convert media",
+    "open cheatsheet",
+    "open file explorer",
+    "open mission control",
 ];

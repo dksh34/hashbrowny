@@ -45,6 +45,32 @@ pub enum ParamType {
     Expression,
 }
 
+impl ParamType {
+    pub fn label(self) -> &'static str {
+        match self {
+            ParamType::FilePath => "FilePath",
+            ParamType::DirPath => "DirPath",
+            ParamType::String => "String",
+            ParamType::Number => "Number",
+            ParamType::Port => "Port",
+            ParamType::ProcessName => "ProcessName",
+            ParamType::Url => "Url",
+            ParamType::ConfigKey => "ConfigKey",
+            ParamType::ModuleName => "ModuleName",
+            ParamType::ServiceName => "ServiceName",
+            ParamType::PackageName => "PackageName",
+            ParamType::FieldName => "FieldName",
+            ParamType::Operator => "Operator",
+            ParamType::ScheduleInterval => "ScheduleInterval",
+            ParamType::ArchivePath => "ArchivePath",
+            ParamType::CommandString => "CommandString",
+            ParamType::JobId => "JobId",
+            ParamType::VarName => "VarName",
+            ParamType::Expression => "Expression",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ParamSpec {
     pub name: &'static str,
@@ -2282,6 +2308,30 @@ const REGISTRY: &[CommandSpec] = &[
             ParamSpec { name: "dest", param_type: ParamType::FilePath, optional: false, keyword_prefix: Some("to") },
         ],
         next_tokens: &["to"],
+    },
+    CommandSpec {
+        verb: "open cheatsheet",
+        category: CommandCategory::SystemBuilder,
+        syntax: "open cheatsheet",
+        description: "Opens the interactive Google/YouTube-style Command Atlas TUI (hsb cheatsheet).",
+        params: &[],
+        next_tokens: &[],
+    },
+    CommandSpec {
+        verb: "open file explorer",
+        category: CommandCategory::SystemBuilder,
+        syntax: "open file explorer",
+        description: "Opens the interactive dual-pane File, Code & Project Commander TUI (hsb files).",
+        params: &[],
+        next_tokens: &[],
+    },
+    CommandSpec {
+        verb: "open mission control",
+        category: CommandCategory::SystemBuilder,
+        syntax: "open mission control",
+        description: "Opens the interactive System, Container, Network & Task Mission Control TUI (hsb hub).",
+        params: &[],
+        next_tokens: &[],
     },
 ];
 

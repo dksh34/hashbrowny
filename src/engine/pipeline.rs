@@ -837,6 +837,9 @@ impl Engine {
             | CommandKind::TakeScreenshot { .. }
             | CommandKind::LockScreen
             | CommandKind::ConvertMedia { .. }
+            | CommandKind::OpenCheatsheet
+            | CommandKind::OpenFileExplorer
+            | CommandKind::OpenMissionControl
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1986,6 +1989,10 @@ impl Engine {
                 let _ = writeln!(stdout, "{}", msg);
                 Ok(0)
             }
+
+            CommandKind::OpenCheatsheet => crate::tui::run_cheatsheet(self),
+            CommandKind::OpenFileExplorer => crate::tui::run_files(self),
+            CommandKind::OpenMissionControl => crate::tui::run_hub(self),
 
             CommandKind::ServiceOp { action, service } => {
                 let svc = self.eval_arg_single(service)?;

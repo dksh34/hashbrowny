@@ -1210,6 +1210,13 @@ fn load_vault_map(path: &Path) -> Result<BTreeMap<String, String>> {
     serde_json::from_str(&raw).context("Failed to parse vault.db")
 }
 
+/// Returns the sorted list of secret key names stored in the encrypted local vault.
+pub fn list_secret_keys() -> Result<Vec<String>> {
+    let path = vault_path();
+    let map = load_vault_map(&path)?;
+    Ok(map.keys().cloned().collect())
+}
+
 fn save_vault_map(path: &Path, map: &BTreeMap<String, String>) -> Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {

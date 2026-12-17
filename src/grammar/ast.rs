@@ -1067,6 +1067,10 @@ pub enum CommandKind {
         src: Expr,
         dest: Expr,
     },
+    /// v7 Interactive 3-in-1 TUI Suite Launchers
+    OpenCheatsheet,
+    OpenFileExplorer,
+    OpenMissionControl,
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,

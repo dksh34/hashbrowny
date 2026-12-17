@@ -1684,6 +1684,9 @@ fn compile_command_kind(kind: &CommandKind, target: TargetShell) -> String {
         CommandKind::ConvertMedia { src, dest } => {
             format!("ffmpeg -y -i {} {}", compile_expr(src, target), compile_expr(dest, target))
         }
+        CommandKind::OpenCheatsheet => "hsb cheatsheet".to_string(),
+        CommandKind::OpenFileExplorer => "hsb files".to_string(),
+        CommandKind::OpenMissionControl => "hsb hub".to_string(),
         CommandKind::CallFunction { name, args } => {
             let rendered: Vec<String> = args.iter().map(|a| compile_expr(a, target)).collect();
             if rendered.is_empty() {

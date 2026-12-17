@@ -284,7 +284,27 @@ pub fn render_studio(
     cwd_label: &str,
     os_name: &str,
 ) {
-    let area = frame.area();
+    render_studio_in_area(
+        frame,
+        frame.area(),
+        app,
+        snapshot,
+        palette_matches,
+        cwd_label,
+        os_name,
+    );
+}
+
+/// Renders the VS Code-style Predictive Studio UI inside a sub-rectangle (used under the v7 switcher bar).
+pub fn render_studio_in_area(
+    frame: &mut Frame,
+    area: Rect,
+    app: &StudioApp,
+    snapshot: &IntelliSenseSnapshot,
+    palette_matches: &[&PaletteEntry],
+    cwd_label: &str,
+    os_name: &str,
+) {
     let dropdown_height = if !app.palette_open && !snapshot.dropdown.is_empty() {
         (snapshot.dropdown.len().min(6) + 2) as u16
     } else {
