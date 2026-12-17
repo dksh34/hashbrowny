@@ -4,6 +4,8 @@
 //! installing modules into `~/.hsb/packages/` (overrideable via `HSB_PACKAGES_DIR`
 //! for isolated tests) and resolving `load module "<pkg>"`.
 
+pub mod wasm_host;
+
 use crate::builders::archive::{compress_path, extract_archive};
 use crate::grammar::parse_script;
 use anyhow::{bail, Context, Result};
@@ -374,13 +376,26 @@ pub fn publish_package(cwd: &Path) -> Result<PathBuf> {
             entry_path.display()
         );
     }
-    let entry_src = fs::read_to_string(&entry_path)?;
-    parse_script(&entry_src).with_context(|| {
-        format!(
-            "Cannot publish '{}': syntax error in '{}'",
-            manifest.package.name, manifest.package.entry
-        )
-    })?;
+    if entry_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+    {
+        wasm_host::validate_wasm_file(&entry_path).with_context(|| {
+            format!(
+                "Cannot publish '{}': invalid WASM plugin '{}'",
+                manifest.package.name, manifest.package.entry
+            )
+        })?;
+    } else {
+        let entry_src = fs::read_to_string(&entry_path)?;
+        parse_script(&entry_src).with_context(|| {
+            format!(
+                "Cannot publish '{}': syntax error in '{}'",
+                manifest.package.name, manifest.package.entry
+            )
+        })?;
+    }
 
     let tarball_name = format!("{}-{}.tar.gz", manifest.package.name, manifest.package.version);
     let dist_dir = cwd.join("dist");
@@ -424,7 +439,14 @@ pub fn resolve_module_entry(cwd: &Path, name: &str) -> Result<PathBuf> {
                 }
             }
         }
-        for fallback in ["mod.hsb", "index.hsb", "main.hsb", &format!("{}.hsb", name)] {
+        for fallback in [
+            "mod.hsb",
+            "index.hsb",
+            "main.hsb",
+            &format!("{}.hsb", name),
+            "plugin.wasm",
+            &format!("{}.wasm", name),
+        ] {
             let p = pkg_dir.join(fallback);
             if p.is_file() {
                 return Ok(p);

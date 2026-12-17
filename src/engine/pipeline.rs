@@ -80,6 +80,11 @@ enum StagePlan {
         program: String,
         args: Vec<String>,
     },
+    WasmPlugin {
+        path: PathBuf,
+        input_fallback: Vec<u8>,
+        allowed_env: std::collections::HashMap<String, String>,
+    },
     UserFunction {
         name: String,
         args: Vec<Value>,
@@ -335,6 +340,7 @@ impl Engine {
 
             // Determine stdin endpoint
             let prev_pipe = next_input.take();
+            let stdin_has_source = stdin_file.is_some() || prev_pipe.is_some();
             let stdin_ep = if let Some(f) = stdin_file {
                 InputEndpoint::File(f)
             } else if let Some(r) = prev_pipe {
@@ -532,6 +538,47 @@ impl Engine {
                     }
                 }
 
+                StagePlan::WasmPlugin {
+                    path,
+                    input_fallback,
+                    allowed_env,
+                } => {
+                    let mut r = stdin_ep.into_reader();
+                    let mut w = stdout_ep.into_writer();
+                    let mut e = stderr_ep.into_writer();
+                    let handle = thread::spawn(move || {
+                        let input_bytes = if stdin_has_source {
+                            let mut buf = Vec::new();
+                            if let Err(err) = r.read_to_end(&mut buf) {
+                                let _ = writeln!(e, "hsb: failed reading input for WASM: {}", err);
+                                return 1;
+                            }
+                            buf
+                        } else {
+                            input_fallback
+                        };
+                        match crate::pkg::wasm_host::run_wasm_file(
+                            &path,
+                            &input_bytes,
+                            allowed_env,
+                        ) {
+                            Ok(res) => {
+                                for log_line in res.logs {
+                                    let _ = writeln!(e, "[wasm] {}", log_line);
+                                }
+                                let _ = w.write_all(&res.output);
+                                let _ = w.flush();
+                                res.exit_code
+                            }
+                            Err(err) => {
+                                let _ = writeln!(e, "hsb: wasm plugin error: {}", err);
+                                1
+                            }
+                        }
+                    });
+                    worker_threads.push(handle);
+                }
+
                 StagePlan::UserFunction { name, args } => {
                     let out_writer = stdout_ep.into_writer();
                     let shared = Arc::new(Mutex::new(out_writer));
@@ -690,7 +737,6 @@ impl Engine {
             | CommandKind::DeleteSecret { .. }
             | CommandKind::TrashPath { .. }
             | CommandKind::EmptyTrash
-            | CommandKind::RunWasm { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1096,10 +1142,6 @@ impl Engine {
                 let count = crate::builders::universal_os::empty_trash()?;
                 let _ = writeln!(stdout, "Emptied trash ({} item(s) removed)", count);
                 Ok(0)
-            }
-
-            CommandKind::RunWasm { .. } => {
-                anyhow::bail!("WASM runtime will be activated in Step 4")
             }
 
             CommandKind::ServiceOp { action, service } => {
@@ -1615,6 +1657,24 @@ impl Engine {
                 Ok(StagePlan::RawText(rendered))
             }
 
+            CommandKind::RunWasm { path, args } => {
+                let p = self.resolve_path_expr(path)?;
+                let mut evaluated = Vec::new();
+                for a in args {
+                    evaluated.push(self.eval_arg_single(a)?);
+                }
+                let allowed_env = self
+                    .flatten_vars()
+                    .into_iter()
+                    .map(|(k, v)| (k, v.to_string()))
+                    .collect();
+                Ok(StagePlan::WasmPlugin {
+                    path: p,
+                    input_fallback: evaluated.join(" ").into_bytes(),
+                    allowed_env,
+                })
+            }
+
             CommandKind::External {
                 program,
                 args,
@@ -1630,6 +1690,24 @@ impl Engine {
                         name: prog_str,
                         args: eval_args,
                     });
+                }
+                if !*shell_string {
+                    if let Some(wasm_path) = self.wasm_plugins.get(&prog_str).cloned() {
+                        let mut evaluated = Vec::new();
+                        for a in args {
+                            evaluated.push(self.eval_arg_single(a)?);
+                        }
+                        let allowed_env = self
+                            .flatten_vars()
+                            .into_iter()
+                            .map(|(k, v)| (k, v.to_string()))
+                            .collect();
+                        return Ok(StagePlan::WasmPlugin {
+                            path: wasm_path,
+                            input_fallback: evaluated.join(" ").into_bytes(),
+                            allowed_env,
+                        });
+                    }
                 }
 
                 if *shell_string {

@@ -53,6 +53,8 @@ pub struct Engine {
     pub(crate) scopes: Vec<HashMap<String, Value>>,
     /// User-defined functions (`define ... end`).
     pub(crate) functions: HashMap<String, UserFunction>,
+    /// Loaded sandboxed WASM plugin commands (`module_name` -> `.wasm` path).
+    pub(crate) wasm_plugins: HashMap<String, PathBuf>,
     /// Signal traps (`on cancel or exit do ... end`).
     pub(crate) traps: HashMap<TrapEvent, Vec<Statement>>,
     /// Active working directory.
@@ -89,6 +91,7 @@ impl Engine {
         Self {
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
+            wasm_plugins: HashMap::new(),
             traps: HashMap::new(),
             cwd,
             last_exit_code: 0,
@@ -114,6 +117,7 @@ impl Engine {
         Self {
             scopes: self.scopes.clone(),
             functions: self.functions.clone(),
+            wasm_plugins: self.wasm_plugins.clone(),
             traps: self.traps.clone(),
             cwd: self.cwd.clone(),
             last_exit_code: self.last_exit_code,
@@ -395,6 +399,15 @@ impl Engine {
             Statement::LoadModule { name } => {
                 let mod_name = self.eval_arg_single(name)?;
                 let entry_path = crate::pkg::resolve_module_entry(&self.cwd, &mod_name)?;
+                if entry_path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+                {
+                    crate::pkg::wasm_host::validate_wasm_file(&entry_path)?;
+                    self.wasm_plugins.insert(mod_name, entry_path);
+                    return Ok(ControlFlowSignal::None);
+                }
                 let content = fs::read_to_string(&entry_path).with_context(|| {
                     format!(
                         "Failed to read module '{}' entry '{}'",
