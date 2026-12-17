@@ -1190,7 +1190,7 @@ impl Parser {
 
     pub fn parse_pipeline(&mut self) -> Result<Pipeline> {
         let mut stages = vec![self.parse_single_command()?];
-        while self.consume_word_ci("then") {
+        while self.consume_word_ci("then") || self.peek_word_ci("where") {
             stages.push(self.parse_single_command()?);
         }
         Ok(Pipeline { stages })
