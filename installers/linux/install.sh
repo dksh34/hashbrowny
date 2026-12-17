@@ -44,11 +44,15 @@ ${SUDO} install -d "${ICON_DIR}"
 ${SUDO} install -m 0644 "${SCRIPT_DIR}/hashbrowny.svg" "${ICON_DIR}/hashbrowny.svg"
 
 if [[ -z "${DESTDIR:-}" ]]; then
+    ${SUDO} touch /usr/share/icons/hicolor || true
     if command -v update-desktop-database >/dev/null 2>&1; then
         ${SUDO} update-desktop-database /usr/share/applications || true
     fi
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         ${SUDO} gtk-update-icon-cache -f -t /usr/share/icons/hicolor || true
+    fi
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then
+        kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
     fi
     if [[ -f /etc/shells ]] && ! grep -qx "/usr/local/bin/hsb" /etc/shells; then
         echo "==> Registering /usr/local/bin/hsb in /etc/shells"

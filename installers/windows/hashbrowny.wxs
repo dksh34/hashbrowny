@@ -24,6 +24,7 @@
     <ComponentGroup Id="ProductComponents" Directory="BinDir">
       <Component Id="HsbExecutable" Guid="B8A1F332-44C0-4A98-8E5D-1D2C3E4F5A6B">
         <File Id="HsbExe" Source="..\..\target\x86_64-pc-windows-msvc\release\hsb.exe" KeyPath="yes" />
+        <File Id="HsbIconSvg" Source="..\..\installers\linux\hashbrowny.svg" />
 
         <!-- Add bin directory to System PATH -->
         <Environment

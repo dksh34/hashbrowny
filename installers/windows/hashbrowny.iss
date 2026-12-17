@@ -22,9 +22,13 @@ OutputBaseFilename=Hashbrowny-Setup-{#MyAppVersion}
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
+#if FileExists("..\..\target\windows-installer\hashbrowny.ico")
+SetupIconFile=..\..\target\windows-installer\hashbrowny.ico
+#endif
 
 [Files]
 Source: "..\..\target\x86_64-pc-windows-msvc\release\hsb.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\installers\linux\hashbrowny.svg"; DestDir: "{app}\share"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Hashbrowny"; Filename: "wt.exe"; Parameters: """{app}\bin\{#MyAppExeName}"""; WorkingDir: "{userdocs}"; Comment: "Open Hashbrowny (hsb) in Windows Terminal"
