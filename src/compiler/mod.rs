@@ -472,6 +472,35 @@ fn emit_stmt(stmt: &Statement, target: TargetShell, depth: usize, out: &mut Stri
                 ));
             }
         }
+        Statement::ListenServer { port, routes } => {
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            if target.is_pwsh() {
+                out.push_str(&format!(
+                    "{}# HTTP listen server on port {} ({} route(s)) — run natively via `hsb`\n",
+                    pad,
+                    p,
+                    routes.len()
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{}# HTTP listen server on port {} ({} route(s)) — run natively via `hsb`\n",
+                    pad,
+                    p,
+                    routes.len()
+                ));
+            }
+        }
+        Statement::HttpRespond { kind, expr } => {
+            out.push_str(&format!(
+                "{}# HTTP respond ({:?}): {}\n",
+                pad,
+                kind,
+                compile_expr(expr, target)
+            ));
+        }
         Statement::CommandChain(chain) => {
             let mut line = compile_pipeline(&chain.first, target);
             for (op, next) in &chain.rest {
@@ -1112,6 +1141,249 @@ fn compile_command_kind(kind: &CommandKind, target: TargetShell) -> String {
             } else {
                 format!("mv {} ~/.local/share/Trash/files/", p)
             }
+        }
+        CommandKind::ListProjects { directory } => {
+            let d = directory
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "~".to_string());
+            if pwsh {
+                format!("Get-ChildItem -Directory -Recurse -Depth 3 -Path {}", d)
+            } else {
+                format!("find {} -maxdepth 3 \\( -name Cargo.toml -o -name package.json -o -name go.mod \\)", d)
+            }
+        }
+        CommandKind::OpenProject { target: tgt } => {
+            let t = tgt
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| ".".to_string());
+            format!("cd {}", t)
+        }
+        CommandKind::StartProject { port } => {
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            if pwsh {
+                format!("$env:PORT={}; hsb -c \"start project on port {}\"", p, p)
+            } else {
+                format!("PORT={} hsb -c \"start project on port {}\"", p, p)
+            }
+        }
+        CommandKind::CleanProject => {
+            if pwsh {
+                "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue target,node_modules,dist".to_string()
+            } else {
+                "rm -rf target node_modules __pycache__ dist .next".to_string()
+            }
+        }
+        CommandKind::CountCodeLines { directory } => {
+            let d = directory
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| ".".to_string());
+            if pwsh {
+                format!("(Get-ChildItem -Recurse -File -Path {} | Get-Content | Measure-Object -Line).Lines", d)
+            } else {
+                format!("find {} -type f | xargs wc -l", d)
+            }
+        }
+        CommandKind::GenerateGitignore { stack } => {
+            format!("hsb -c \"generate gitignore for {}\"", compile_expr(stack, target))
+        }
+        CommandKind::GenerateReadme { project_name } => {
+            format!("hsb -c \"generate readme for {}\"", compile_expr(project_name, target))
+        }
+        CommandKind::WatchAndTest { directory } => {
+            let d = directory
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| ".".to_string());
+            format!("hsb -c \"watch and test in {}\"", d)
+        }
+        CommandKind::ServeFolder { dir, port } => {
+            let d = compile_expr(dir, target);
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            if pwsh {
+                format!("hsb -c \"serve folder {} on port {}\"", d, p)
+            } else {
+                format!("python3 -m http.server {} --directory {}", p, d)
+            }
+        }
+        CommandKind::SnapshotFolder { dir, name } => {
+            format!(
+                "hsb -c \"snapshot folder {} as {}\"",
+                compile_expr(dir, target),
+                compile_expr(name, target)
+            )
+        }
+        CommandKind::RestoreSnapshot { name, target_dir } => {
+            format!(
+                "hsb -c \"restore snapshot {} to {}\"",
+                compile_expr(name, target),
+                compile_expr(target_dir, target)
+            )
+        }
+        CommandKind::ListSnapshots => "hsb -c \"list snapshots\"".to_string(),
+        CommandKind::DeleteSnapshot { name } => {
+            format!("hsb -c \"delete snapshot {}\"", compile_expr(name, target))
+        }
+        CommandKind::ExtractPattern {
+            pattern,
+            field,
+            source,
+        } => {
+            let mut cmd = format!("hsb -c \"extract pattern {}\"", compile_expr(pattern, target));
+            if let Some(f) = field {
+                cmd.push_str(&format!(" as {}", compile_expr(f, target)));
+            }
+            if let Some(s) = source {
+                cmd.push_str(&format!(" from {}", compile_expr(s, target)));
+            }
+            cmd
+        }
+        CommandKind::KeepLinesMatchingPattern { pattern } => {
+            format!("grep -E {}", compile_expr(pattern, target))
+        }
+        CommandKind::ReplacePattern {
+            pattern,
+            replacement,
+        } => {
+            format!(
+                "sed -E \"s/{}/{}/g\"",
+                compile_expr(pattern, target).trim_matches('"'),
+                compile_expr(replacement, target).trim_matches('"')
+            )
+        }
+        CommandKind::RunDoctor { fix } => {
+            if *fix {
+                "hsb doctor --fix".to_string()
+            } else {
+                "hsb doctor".to_string()
+            }
+        }
+        CommandKind::FixLastError => "hsb -c \"fix last error\"".to_string(),
+        CommandKind::MonitorPipeline {
+            pipeline_cmd,
+            interval_secs,
+        } => {
+            let c = compile_expr(pipeline_cmd, target);
+            let s = interval_secs
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "2".to_string());
+            if pwsh {
+                format!("while ($true) {{ Clear-Host; {}; Start-Sleep -Seconds {} }}", c.trim_matches('"'), s)
+            } else {
+                format!("watch -n {} {}", s, c)
+            }
+        }
+        CommandKind::Benchmark { command, repeat } => {
+            let r = repeat
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5".to_string());
+            format!("hsb -c \"benchmark {} repeat {} times\"", compile_expr(command, target), r)
+        }
+        CommandKind::LoadTestUrl { url, .. } => {
+            format!("hsb -c \"load test url {}\"", compile_expr(url, target))
+        }
+        CommandKind::EncodeText { text, format: fmt } => {
+            let t = compile_expr(text, target);
+            if pwsh {
+                format!("[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes({}))", t)
+            } else if fmt.eq_ignore_ascii_case("hex") {
+                format!("printf '%s' {} | xxd -p", t)
+            } else {
+                format!("printf '%s' {} | base64", t)
+            }
+        }
+        CommandKind::DecodeText { text, format: fmt } => {
+            let t = compile_expr(text, target);
+            if pwsh {
+                format!("[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String({}))", t)
+            } else if fmt.eq_ignore_ascii_case("hex") {
+                format!("printf '%s' {} | xxd -r -p", t)
+            } else {
+                format!("printf '%s' {} | base64 -d", t)
+            }
+        }
+        CommandKind::GenerateUuid => {
+            if pwsh {
+                "[guid]::NewGuid().ToString()".to_string()
+            } else {
+                "uuidgen".to_string()
+            }
+        }
+        CommandKind::ShowTimestamp => {
+            if pwsh {
+                "Get-Date -Format o".to_string()
+            } else {
+                "date -u +%Y-%m-%dT%H:%M:%SZ".to_string()
+            }
+        }
+        CommandKind::SleepFor { amount, unit } => {
+            let a = compile_expr(amount, target);
+            if pwsh {
+                if unit.to_ascii_lowercase().starts_with("ms") || unit.to_ascii_lowercase().starts_with("milli") {
+                    format!("Start-Sleep -Milliseconds {}", a)
+                } else {
+                    format!("Start-Sleep -Seconds {}", a)
+                }
+            } else {
+                format!("sleep {}", a)
+            }
+        }
+        CommandKind::ConvertUnits {
+            amount,
+            from_unit,
+            to_unit,
+        } => {
+            format!(
+                "hsb -c \"convert {} {} to {}\"",
+                compile_expr(amount, target),
+                from_unit,
+                to_unit
+            )
+        }
+        CommandKind::ShowLocalIp => {
+            if pwsh {
+                "(Get-NetIPAddress -AddressFamily IPv4 | Select-Object -First 1).IPAddress".to_string()
+            } else {
+                "hostname -I | awk '{print $1}'".to_string()
+            }
+        }
+        CommandKind::ShowPublicIp => {
+            if pwsh {
+                "(Invoke-RestMethod https://api.ipify.org)".to_string()
+            } else {
+                "curl -fsSL https://api.ipify.org".to_string()
+            }
+        }
+        CommandKind::WakeDevice { mac } => {
+            format!("wakeonlan {}", compile_expr(mac, target))
+        }
+        CommandKind::BookmarkFolder { dir, alias } => {
+            format!(
+                "hsb -c \"bookmark folder {} as {}\"",
+                compile_expr(dir, target),
+                compile_expr(alias, target)
+            )
+        }
+        CommandKind::JumpToBookmark { alias } => {
+            format!("hsb -c \"jump to {}\"", compile_expr(alias, target))
+        }
+        CommandKind::ListBookmarks => "hsb -c \"list bookmarks\"".to_string(),
+        CommandKind::SaveNote { text, .. } => {
+            format!("hsb -c \"save note {}\"", compile_expr(text, target))
+        }
+        CommandKind::ListNotes { .. } => "hsb -c \"list notes\"".to_string(),
+        CommandKind::SearchNotes { query } => {
+            format!("hsb -c \"search notes for {}\"", compile_expr(query, target))
         }
         CommandKind::CallFunction { name, args } => {
             let rendered: Vec<String> = args.iter().map(|a| compile_expr(a, target)).collect();

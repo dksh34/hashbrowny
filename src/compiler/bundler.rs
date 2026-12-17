@@ -209,6 +209,11 @@ fn collect_loaded_modules(stmts: &[Statement], out: &mut HashSet<String>) {
                 collect_loaded_modules(try_body, out);
                 collect_loaded_modules(catch_body, out);
             }
+            Statement::ListenServer { routes, .. } => {
+                for r in routes {
+                    collect_loaded_modules(&r.body, out);
+                }
+            }
             _ => {}
         }
     }

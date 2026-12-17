@@ -204,6 +204,13 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
             requested: studio_requested.clone(),
         })),
     );
+    let fix_requested = Arc::new(AtomicBool::new(false));
+    rl.bind_sequence(
+        Event::from(KeyEvent::ctrl('f')),
+        EventHandler::Conditional(Box::new(CtrlPStudioHandler {
+            requested: fix_requested.clone(),
+        })),
+    );
 
     let hist_path = history_file_path();
     let _ = rl.load_history(&hist_path);
@@ -266,13 +273,29 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
                             let _ = rl.save_history(&hist_path);
                             return Ok(code);
                         }
-                        Ok(_) => {}
+                        Ok(_) => {
+                            if engine.last_exit_code != 0
+                                && !full_entry.trim().eq_ignore_ascii_case("fix last error")
+                            {
+                                engine.last_failed_command = Some(full_entry.clone());
+                                if engine.last_error_message.is_none() {
+                                    engine.last_error_message = Some(format!(
+                                        "Command exited with code {}",
+                                        engine.last_exit_code
+                                    ));
+                                }
+                            }
+                        }
                         Err(err) => {
+                            engine.last_failed_command = Some(full_entry.clone());
+                            engine.last_error_message = Some(err.to_string());
                             eprintln!("\x1b[1;31mhsb error:\x1b[0m {}", err);
                             engine.last_exit_code = 1;
                         }
                     },
                     Err(err) => {
+                        engine.last_failed_command = Some(full_entry.clone());
+                        engine.last_error_message = Some(err.to_string());
                         eprintln!("\x1b[1;31mhsb syntax error:\x1b[0m {}", err);
                         engine.last_exit_code = 2;
                     }
@@ -280,6 +303,16 @@ pub fn run_repl(engine: &mut Engine) -> Result<i32> {
             }
 
             Err(ReadlineError::Interrupted) => {
+                if fix_requested.swap(false, Ordering::SeqCst) {
+                    buffer.clear();
+                    engine.clear_cancel();
+                    let advice = crate::builders::doctor::diagnose_last_error(
+                        engine.last_failed_command.as_deref(),
+                        engine.last_error_message.as_deref(),
+                    );
+                    println!("\n\x1b[1;36m{}\x1b[0m", advice);
+                    continue;
+                }
                 if studio_requested.swap(false, Ordering::SeqCst) {
                     buffer.clear();
                     engine.clear_cancel();

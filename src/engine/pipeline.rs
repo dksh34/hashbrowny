@@ -74,6 +74,10 @@ enum ObjectStageOp {
     },
     SaveSpreadsheet(PathBuf),
     SaveJsonLines(PathBuf),
+    ExtractPatternText {
+        pattern: String,
+        field: String,
+    },
 }
 
 enum StagePlan {
@@ -152,7 +156,7 @@ enum OutputEndpoint {
     Shared(Arc<Mutex<Box<dyn Write + Send>>>),
 }
 
-struct SharedWriter(Arc<Mutex<Box<dyn Write + Send>>>);
+pub(crate) struct SharedWriter(pub(crate) Arc<Mutex<Box<dyn Write + Send>>>);
 
 impl Write for SharedWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -768,6 +772,22 @@ impl Engine {
             | CommandKind::RemoteSend { .. }
             | CommandKind::RemoteFetch { .. }
             | CommandKind::WatchFolder { .. }
+            | CommandKind::OpenProject { .. }
+            | CommandKind::StartProject { .. }
+            | CommandKind::CleanProject
+            | CommandKind::GenerateGitignore { .. }
+            | CommandKind::GenerateReadme { .. }
+            | CommandKind::WatchAndTest { .. }
+            | CommandKind::ServeFolder { .. }
+            | CommandKind::SnapshotFolder { .. }
+            | CommandKind::RestoreSnapshot { .. }
+            | CommandKind::DeleteSnapshot { .. }
+            | CommandKind::MonitorPipeline { .. }
+            | CommandKind::SleepFor { .. }
+            | CommandKind::WakeDevice { .. }
+            | CommandKind::BookmarkFolder { .. }
+            | CommandKind::JumpToBookmark { .. }
+            | CommandKind::SaveNote { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1390,6 +1410,164 @@ impl Engine {
                         Ok(())
                     },
                 )?;
+                Ok(0)
+            }
+
+            CommandKind::OpenProject { target } => {
+                let tgt = match target {
+                    Some(e) => Some(self.eval_arg_single(e)?),
+                    None => None,
+                };
+                let path = crate::builders::project::open_project(self, tgt.as_deref())?;
+                let _ = writeln!(stdout, "Opened project '{}'", path.display());
+                Ok(0)
+            }
+
+            CommandKind::StartProject { port } => {
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()?.clamp(1, 65535) as u16),
+                    None => None,
+                };
+                crate::builders::project::start_project(self, p, stdout)
+            }
+
+            CommandKind::CleanProject => {
+                let (dirs, bytes) = crate::builders::project::clean_project(&self.cwd)?;
+                let _ = writeln!(
+                    stdout,
+                    "Cleaned {} build/cache directory(s), reclaimed {}",
+                    dirs,
+                    crate::builders::project::human_size(bytes)
+                );
+                Ok(0)
+            }
+
+            CommandKind::GenerateGitignore { stack } => {
+                let s = self.eval_arg_single(stack)?;
+                let dest = crate::builders::project::generate_gitignore(&self.cwd, &s)?;
+                let _ = writeln!(stdout, "Generated '{}'", dest.display());
+                Ok(0)
+            }
+
+            CommandKind::GenerateReadme { project_name } => {
+                let n = self.eval_arg_single(project_name)?;
+                let dest = crate::builders::project::generate_readme(&self.cwd, &n)?;
+                let _ = writeln!(stdout, "Generated '{}'", dest.display());
+                Ok(0)
+            }
+
+            CommandKind::WatchAndTest { directory } => {
+                let dir = match directory {
+                    Some(d) => self.resolve_path_expr(d)?,
+                    None => self.cwd.clone(),
+                };
+                crate::builders::project::watch_and_test(self, &dir, stdout)
+            }
+
+            CommandKind::ServeFolder { dir, port } => {
+                let d = self.resolve_path_expr(dir)?;
+                let p = match port {
+                    Some(pe) => self.eval_expr(pe)?.as_int()?.clamp(0, 65535) as u16,
+                    None => 5000,
+                };
+                let cancel = self.cancel_flag.clone();
+                crate::builders::web_server::serve_folder(&d, p, &cancel, stdout)
+            }
+
+            CommandKind::SnapshotFolder { dir, name } => {
+                let d = self.resolve_path_expr(dir)?;
+                let n = self.eval_arg_single(name)?;
+                let m = crate::builders::snapshots::snapshot_folder(&d, &n)?;
+                let _ = writeln!(
+                    stdout,
+                    "Created snapshot '{}' ({} file(s), {} bytes)",
+                    m.name,
+                    m.files.len(),
+                    m.total_bytes
+                );
+                Ok(0)
+            }
+
+            CommandKind::RestoreSnapshot { name, target_dir } => {
+                let n = self.eval_arg_single(name)?;
+                let d = self.resolve_path_expr(target_dir)?;
+                let count = crate::builders::snapshots::restore_snapshot(&n, &d)?;
+                let _ = writeln!(
+                    stdout,
+                    "Restored {} file(s) from snapshot '{}' into '{}'",
+                    count,
+                    n,
+                    d.display()
+                );
+                Ok(0)
+            }
+
+            CommandKind::DeleteSnapshot { name } => {
+                let n = self.eval_arg_single(name)?;
+                let gc = crate::builders::snapshots::delete_snapshot(&n)?;
+                let _ = writeln!(
+                    stdout,
+                    "Deleted snapshot '{}' (garbage-collected {} blob(s))",
+                    n, gc
+                );
+                Ok(0)
+            }
+
+            CommandKind::MonitorPipeline {
+                pipeline_cmd,
+                interval_secs,
+            } => {
+                let cmd = self.eval_arg_single(pipeline_cmd)?;
+                let secs = match interval_secs {
+                    Some(e) => self.eval_expr(e)?.as_int()?.max(0) as u64,
+                    None => 2,
+                };
+                crate::tui::monitor::run_monitor(self, &cmd, secs, stdout)
+            }
+
+            CommandKind::SleepFor { amount, unit } => {
+                let amt = self
+                    .eval_expr(amount)?
+                    .as_float()
+                    .ok_or_else(|| anyhow::anyhow!("Expected numeric duration in 'sleep for'"))?;
+                let cancel = self.cancel_flag.clone();
+                crate::builders::power_suite::sleep_for(amt, unit, &cancel)?;
+                Ok(0)
+            }
+
+            CommandKind::WakeDevice { mac } => {
+                let m = self.eval_arg_single(mac)?;
+                let msg = crate::builders::power_suite::wake_device(&m)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::BookmarkFolder { dir, alias } => {
+                let d = self.resolve_path_expr(dir)?;
+                let a = self.eval_arg_single(alias)?;
+                let canon = crate::builders::power_suite::bookmark_folder(&d, &a)?;
+                let _ = writeln!(stdout, "Bookmarked '{}' as '{}'", canon.display(), a);
+                Ok(0)
+            }
+
+            CommandKind::JumpToBookmark { alias } => {
+                let a = self.eval_arg_single(alias)?;
+                let dest = crate::builders::power_suite::resolve_bookmark(&a)?;
+                let canon = std::fs::canonicalize(&dest).unwrap_or(dest);
+                std::env::set_current_dir(&canon)?;
+                self.cwd = canon.clone();
+                let _ = writeln!(stdout, "Jumped to '{}' ({})", a, canon.display());
+                Ok(0)
+            }
+
+            CommandKind::SaveNote { text, tag } => {
+                let txt = self.eval_arg_single(text)?;
+                let t = match tag {
+                    Some(te) => Some(self.eval_arg_single(te)?),
+                    None => None,
+                };
+                crate::builders::power_suite::save_note(&txt, t.as_deref())?;
+                let _ = writeln!(stdout, "Saved note [{}]", t.as_deref().unwrap_or("general"));
                 Ok(0)
             }
 
@@ -2167,6 +2345,182 @@ impl Engine {
                 ))
             }
 
+            CommandKind::ListProjects { directory } => {
+                let dir = match directory {
+                    Some(d) => Some(self.resolve_path_expr(d)?),
+                    None => None,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::project::list_projects_records(dir.as_deref())?,
+                ))
+            }
+
+            CommandKind::CountCodeLines { directory } => {
+                let dir = match directory {
+                    Some(d) => self.resolve_path_expr(d)?,
+                    None => self.cwd.clone(),
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::project::count_code_lines(&dir)?,
+                ))
+            }
+
+            CommandKind::ListSnapshots => Ok(StagePlan::ObjectSource(
+                crate::builders::snapshots::list_snapshots()?,
+            )),
+
+            CommandKind::ExtractPattern {
+                pattern,
+                field,
+                source,
+            } => {
+                let pat = self.eval_arg_single(pattern)?;
+                let fld = match field {
+                    Some(f) => self.eval_arg_single(f)?,
+                    None => "match".to_string(),
+                };
+                if let Some(src_expr) = source {
+                    let p = self.resolve_path_expr(src_expr)?;
+                    Ok(StagePlan::ObjectSource(
+                        crate::builders::patterns::extract_pattern_from_file(&pat, &fld, &p)?,
+                    ))
+                } else {
+                    Ok(StagePlan::ObjectTransform(
+                        ObjectStageOp::ExtractPatternText {
+                            pattern: pat,
+                            field: fld,
+                        },
+                    ))
+                }
+            }
+
+            CommandKind::KeepLinesMatchingPattern { pattern } => {
+                let pat = self.eval_arg_single(pattern)?;
+                Ok(StagePlan::StreamingBuiltin(
+                    PreparedBuiltin::KeepLinesMatchingPattern { pattern: pat },
+                ))
+            }
+
+            CommandKind::ReplacePattern {
+                pattern,
+                replacement,
+            } => {
+                let pat = self.eval_arg_single(pattern)?;
+                let rep = self.eval_arg_single(replacement)?;
+                Ok(StagePlan::StreamingBuiltin(
+                    PreparedBuiltin::ReplacePattern {
+                        pattern: pat,
+                        replacement: rep,
+                    },
+                ))
+            }
+
+            CommandKind::RunDoctor { fix } => Ok(StagePlan::ObjectSource(
+                crate::builders::doctor::run_doctor(*fix)?,
+            )),
+
+            CommandKind::FixLastError => Ok(StagePlan::RawText(
+                crate::builders::doctor::diagnose_last_error(
+                    self.last_failed_command.as_deref(),
+                    self.last_error_message.as_deref(),
+                ),
+            )),
+
+            CommandKind::Benchmark { command, repeat } => {
+                let cmd = self.eval_arg_single(command)?;
+                let runs = match repeat {
+                    Some(r) => self.eval_expr(r)?.as_int()?.max(1) as usize,
+                    None => 5,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::power_suite::benchmark_command(self, &cmd, runs)?,
+                ))
+            }
+
+            CommandKind::LoadTestUrl {
+                url,
+                requests,
+                concurrency,
+            } => {
+                let u = self.eval_arg_single(url)?;
+                let reqs = match requests {
+                    Some(r) => self.eval_expr(r)?.as_int()?.max(1) as usize,
+                    None => 20,
+                };
+                let conc = match concurrency {
+                    Some(c) => self.eval_expr(c)?.as_int()?.max(1) as usize,
+                    None => 4,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::power_suite::load_test_url(&u, reqs, conc)?,
+                ))
+            }
+
+            CommandKind::EncodeText { text, format } => {
+                let t = self.eval_arg_single(text)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::power_suite::encode_text(&t, format)?,
+                ))
+            }
+
+            CommandKind::DecodeText { text, format } => {
+                let t = self.eval_arg_single(text)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::power_suite::decode_text(&t, format)?,
+                ))
+            }
+
+            CommandKind::GenerateUuid => Ok(StagePlan::RawText(
+                crate::builders::power_suite::generate_uuid_v4(),
+            )),
+
+            CommandKind::ShowTimestamp => Ok(StagePlan::RawText(
+                crate::builders::power_suite::show_current_timestamp(),
+            )),
+
+            CommandKind::ConvertUnits {
+                amount,
+                from_unit,
+                to_unit,
+            } => {
+                let amt = self
+                    .eval_expr(amount)?
+                    .as_float()
+                    .ok_or_else(|| anyhow::anyhow!("Expected numeric value in 'convert'"))?;
+                Ok(StagePlan::RawText(
+                    crate::builders::power_suite::convert_units(amt, from_unit, to_unit)?,
+                ))
+            }
+
+            CommandKind::ShowLocalIp => Ok(StagePlan::RawText(
+                crate::builders::power_suite::show_local_ip(),
+            )),
+
+            CommandKind::ShowPublicIp => Ok(StagePlan::RawText(
+                crate::builders::power_suite::show_public_ip()?,
+            )),
+
+            CommandKind::ListBookmarks => Ok(StagePlan::ObjectSource(
+                crate::builders::power_suite::list_bookmarks()?,
+            )),
+
+            CommandKind::ListNotes { tag } => {
+                let t = match tag {
+                    Some(te) => Some(self.eval_arg_single(te)?),
+                    None => None,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::power_suite::list_notes(t.as_deref())?,
+                ))
+            }
+
+            CommandKind::SearchNotes { query } => {
+                let q = self.eval_arg_single(query)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::power_suite::search_notes(&q)?,
+                ))
+            }
+
             CommandKind::RunWasm { path, args } => {
                 let p = self.resolve_path_expr(path)?;
                 let mut evaluated = Vec::new();
@@ -2424,6 +2778,25 @@ fn execute_object_transform(
         };
     }
 
+    if let ObjectStageOp::ExtractPatternText { pattern, field } = op {
+        match crate::builders::patterns::extract_pattern_from_text(&pattern, &field, &raw) {
+            Ok(records) => {
+                let rendered = if format_table_default {
+                    format_records_table(&records)
+                } else {
+                    format!("{}\n", records_to_json_pretty(&records))
+                };
+                let _ = stdout.write_all(rendered.as_bytes());
+                let _ = stdout.flush();
+                return 0;
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "hsb: pattern extract error: {}", e);
+                return 1;
+            }
+        }
+    }
+
     let mut records = match parse_records_from_json_str(&raw) {
         Some(r) => r,
         None => {
@@ -2535,6 +2908,7 @@ fn execute_object_transform(
                 }
             }
         }
+        ObjectStageOp::ExtractPatternText { .. } => unreachable!(),
     }
 
     let rendered = if format_table_default {
@@ -2591,6 +2965,16 @@ fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
             | CommandKind::SortByField { .. }
             | CommandKind::FormatAsJson
             | CommandKind::RunPowerShell { .. }
+            | CommandKind::ListProjects { .. }
+            | CommandKind::CountCodeLines { .. }
+            | CommandKind::ListSnapshots
+            | CommandKind::ExtractPattern { .. }
+            | CommandKind::RunDoctor { .. }
+            | CommandKind::Benchmark { .. }
+            | CommandKind::LoadTestUrl { .. }
+            | CommandKind::ListBookmarks
+            | CommandKind::ListNotes { .. }
+            | CommandKind::SearchNotes { .. }
     )
 }
 

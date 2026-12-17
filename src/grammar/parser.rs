@@ -250,6 +250,8 @@ impl Parser {
             "with" if self.peek_n_word_ci(1, "spinner") => self.parse_spinner_statement(),
             "test" if !self.peek_n_word_ci(1, "port") => self.parse_test_statement(),
             "assert" => self.parse_assert_statement(),
+            "listen" => self.parse_listen_server_statement(),
+            "respond" if self.peek_n_word_ci(1, "with") => self.parse_http_respond_statement(),
             "return" => {
                 self.advance();
                 if self.is_stmt_end() {
@@ -629,6 +631,79 @@ impl Parser {
             None
         };
         Ok(Statement::Assert { condition, message })
+    }
+
+    fn parse_listen_server_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("listen")?;
+        let mut port = None;
+        if self.consume_word_ci("on") {
+            let _ = self.consume_word_ci("port");
+            port = Some(self.parse_expr()?);
+        } else if self.consume_word_ci("port") {
+            port = Some(self.parse_expr()?);
+        }
+        let _ = self.consume_word_ci("do");
+        let mut routes = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.is_eof() {
+                let t = self.peek();
+                bail!(
+                    "Unterminated 'listen' block (expected 'end') at line {}, col {}",
+                    t.line,
+                    t.col
+                );
+            }
+            if self.peek_word_ci("end") {
+                self.advance();
+                let _ = self.consume_word_ci("listen");
+                break;
+            }
+            if self.consume_word_ci("when") {
+                let method = self.expect_ident()?.to_ascii_uppercase();
+                let path = match self.parse_arg_expr()? {
+                    Expr::InterpolatedString(s) | Expr::RawString(s) | Expr::BareWord(s) | Expr::Var(s) => s,
+                    other => bail!("Expected HTTP route path string after 'when {}', found {:?}", method, other),
+                };
+                let mut body_var = None;
+                if self.consume_word_ci("saving") {
+                    let _ = self.consume_word_ci("body");
+                    let _ = self.consume_word_ci("to");
+                    let _ = self.consume_word_ci("into");
+                    body_var = Some(self.expect_ident()?);
+                }
+                let _ = self.consume_word_ci("do");
+                let body = self.parse_block_until(&["end"])?;
+                self.expect_word_ci("end")?;
+                routes.push(HttpRoute {
+                    method,
+                    path,
+                    body_var,
+                    body,
+                });
+            } else {
+                let t = self.peek();
+                bail!(
+                    "Expected route (`when get \"/path\" do ... end`) or `end` inside `listen` block at line {}, col {}",
+                    t.line,
+                    t.col
+                );
+            }
+        }
+        Ok(Statement::ListenServer { port, routes })
+    }
+
+    fn parse_http_respond_statement(&mut self) -> Result<Statement> {
+        self.expect_word_ci("respond")?;
+        let _ = self.consume_word_ci("with");
+        let kind = if self.consume_word_ci("json") {
+            HttpResponseKind::Json
+        } else {
+            let _ = self.consume_word_ci("text");
+            HttpResponseKind::Text
+        };
+        let expr = self.parse_expr()?;
+        Ok(Statement::HttpRespond { kind, expr })
     }
 
     fn parse_while_statement(&mut self) -> Result<Statement> {
@@ -1212,6 +1287,24 @@ impl Parser {
                     self.advance();
                     return Ok(CommandKind::ShowOpenPorts);
                 }
+                if self.peek_word_ci("current") && self.peek_n_word_ci(1, "timestamp") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowTimestamp);
+                }
+                if self.consume_word_ci("timestamp") {
+                    return Ok(CommandKind::ShowTimestamp);
+                }
+                if self.peek_word_ci("local") && self.peek_n_word_ci(1, "ip") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowLocalIp);
+                }
+                if self.peek_word_ci("public") && self.peek_n_word_ci(1, "ip") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowPublicIp);
+                }
                 if self.consume_word_ci("details") {
                     let _ = self.consume_word_ci("for");
                     let _ = self.consume_word_ci("of");
@@ -1504,10 +1597,24 @@ impl Parser {
                 Ok(CommandKind::UniqueLines)
             }
 
-            // `count [lines | words | bytes] [in <file>]`
+            // `count code lines [in "<dir>"]` | `count [lines | words | bytes] [in <file>]`
             "count" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("code") && self.peek_n_word_ci(1, "lines") {
+                    self.advance();
+                    self.advance();
+                    let mut directory = None;
+                    if !self.is_command_boundary()
+                        && (self.peek_word_ci("in") || self.peek_word_ci("of"))
+                        && !self.is_in_background_clause()
+                    {
+                        self.advance();
+                        self.skip_fillers();
+                        directory = Some(self.parse_arg_expr()?);
+                    }
+                    return Ok(CommandKind::CountCodeLines { directory });
+                }
                 let mode = if self.consume_word_ci("words") {
                     CountMode::Words
                 } else if self.consume_word_ci("bytes") || self.consume_word_ci("characters") {
@@ -1584,12 +1691,21 @@ impl Parser {
                 }
             }
 
+            // `replace pattern "<english_pattern>" with "<replacement>"`
             // `replace text "foo" with "bar" [in "file.txt"]`
             "replace" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("pattern") {
+                    let pattern = self.parse_expr()?;
+                    self.expect_word_ci("with")?;
+                    let replacement = self.parse_expr()?;
+                    return Ok(CommandKind::ReplacePattern {
+                        pattern,
+                        replacement,
+                    });
+                }
                 let _ = self.consume_word_ci("text");
-                let _ = self.consume_word_ci("pattern");
                 let pattern = self.parse_expr()?;
                 self.expect_word_ci("with")?;
                 let replacement = self.parse_expr()?;
@@ -1610,10 +1726,36 @@ impl Parser {
                 })
             }
 
-            // `list [files | jobs | config keys | scheduled tasks]`
+            // `list [projects | snapshots | bookmarks | notes | files | jobs | config keys | scheduled tasks]`
             "list" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("projects") {
+                    let mut directory = None;
+                    if !self.is_command_boundary()
+                        && (self.peek_word_ci("in") || self.peek_word_ci("inside"))
+                        && !self.is_in_background_clause()
+                    {
+                        self.advance();
+                        self.skip_fillers();
+                        directory = Some(self.parse_arg_expr()?);
+                    }
+                    return Ok(CommandKind::ListProjects { directory });
+                }
+                if self.consume_word_ci("snapshots") {
+                    return Ok(CommandKind::ListSnapshots);
+                }
+                if self.consume_word_ci("bookmarks") {
+                    return Ok(CommandKind::ListBookmarks);
+                }
+                if self.consume_word_ci("notes") {
+                    let tag = if !self.is_command_boundary() && self.consume_word_ci("tagged") {
+                        Some(self.parse_arg_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::ListNotes { tag });
+                }
                 if self.consume_word_ci("jobs") {
                     return Ok(CommandKind::Jobs);
                 }
@@ -1821,10 +1963,19 @@ impl Parser {
                 Ok(CommandKind::LogEvent { message, level })
             }
 
-            // `save secret "<key>" as "<val>"` | `save as spreadsheet "<p>"` | `save as json lines "<p>"` | `save all changes with message "<m>"`
+            // `save note "<text>" [tagged "<tag>"]` | `save secret "<key>" as "<val>"` | `save as spreadsheet "<p>"` | `save as json lines "<p>"` | `save all changes with message "<m>"`
             "save" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("note") {
+                    let text = self.parse_expr()?;
+                    let tag = if !self.is_command_boundary() && self.consume_word_ci("tagged") {
+                        Some(self.parse_arg_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::SaveNote { text, tag });
+                }
                 if self.consume_word_ci("secret") {
                     let key = self.parse_arg_expr()?;
                     if !self.consume_word_ci("as") && !self.consume_word_ci("to") {
@@ -1884,10 +2035,14 @@ impl Parser {
                 Ok(CommandKind::PreviewFile { path, native })
             }
 
-            // `remove [file | directory | package | module] <target>`
+            // `remove [snapshot | file | directory | package | module] <target>`
             "remove" | "delete" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("snapshot") {
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::DeleteSnapshot { name });
+                }
                 if self.peek_word_ci("config") && self.peek_n_word_ci(1, "key") {
                     self.advance();
                     self.advance();
@@ -2094,10 +2249,34 @@ impl Parser {
                 Ok(CommandKind::CompressArchive { src, dest })
             }
 
+            // `extract pattern "<pat>" [as "<field>"] [from "<file>"]`
             // `extract "<archive>" to "<dest>"`
             "extract" => {
                 self.advance();
                 self.skip_fillers();
+                if self.consume_word_ci("pattern") {
+                    let pattern = self.parse_expr()?;
+                    let field = if !self.is_command_boundary() && self.consume_word_ci("as") {
+                        Some(self.parse_arg_expr()?)
+                    } else {
+                        None
+                    };
+                    let mut source = None;
+                    if !self.is_command_boundary()
+                        && (self.peek_word_ci("from") || self.peek_word_ci("in"))
+                        && !self.is_in_background_clause()
+                    {
+                        self.advance();
+                        self.skip_fillers();
+                        let _ = self.consume_word_ci("file");
+                        source = Some(self.parse_arg_expr()?);
+                    }
+                    return Ok(CommandKind::ExtractPattern {
+                        pattern,
+                        field,
+                        source,
+                    });
+                }
                 let archive = self.parse_arg_expr()?;
                 self.expect_word_ci("to")?;
                 let dest = self.parse_arg_expr()?;
@@ -2137,7 +2316,17 @@ impl Parser {
                 Ok(CommandKind::SpotlightSearch { query, directory })
             }
 
-            // `open app "<name>"` | `open url "<url>"` (falls back to `open` binary/shim otherwise)
+            // `open project ["<name_or_path>"]` | `open app "<name>"` | `open url "<url>"` (falls back to `open` binary/shim otherwise)
+            "open" if self.peek_n_word_ci(1, "project") => {
+                self.advance();
+                self.advance();
+                let target = if self.is_command_boundary() {
+                    None
+                } else {
+                    Some(self.parse_arg_expr()?)
+                };
+                Ok(CommandKind::OpenProject { target })
+            }
             "open" if self.peek_n_word_ci(1, "app") || self.peek_n_word_ci(1, "url") => {
                 self.advance();
                 if self.consume_word_ci("app") {
@@ -2150,6 +2339,15 @@ impl Parser {
                 }
             }
 
+            // `keep lines matching pattern "<pat>"`
+            "keep" if self.peek_n_word_ci(1, "lines") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("matching");
+                let _ = self.consume_word_ci("pattern");
+                let pattern = self.parse_expr()?;
+                Ok(CommandKind::KeepLinesMatchingPattern { pattern })
+            }
             // `keep awake for <N> [seconds|milliseconds|minutes]` | `keep awake while [running] "<cmd>"`
             "keep" if self.peek_n_word_ci(1, "awake") => {
                 self.advance();
@@ -2289,6 +2487,14 @@ impl Parser {
                     target,
                 })
             }
+            // `search notes for "<query>"` | `search packages for "<pkg>"`
+            "search" if self.peek_n_word_ci(1, "notes") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("for");
+                let query = self.parse_arg_expr()?;
+                Ok(CommandKind::SearchNotes { query })
+            }
             "search" if self.peek_n_word_ci(1, "packages") || self.peek_n_word_ci(1, "package") => {
                 self.advance();
                 self.advance();
@@ -2326,6 +2532,19 @@ impl Parser {
                 };
                 Ok(CommandKind::CheckConnection { host, count })
             }
+            // `start project [on port <N>]`
+            "start" if self.peek_n_word_ci(1, "project") => {
+                self.advance();
+                self.advance();
+                let mut port = None;
+                if self.consume_word_ci("on") {
+                    let _ = self.consume_word_ci("port");
+                    port = Some(self.parse_expr()?);
+                } else if self.consume_word_ci("port") {
+                    port = Some(self.parse_expr()?);
+                }
+                Ok(CommandKind::StartProject { port })
+            }
             "start" if self.peek_n_word_ci(1, "container") => {
                 self.advance();
                 self.advance();
@@ -2361,18 +2580,29 @@ impl Parser {
                 let _ = self.consume_word_ci("lines");
                 Ok(CommandKind::NumberLines)
             }
-            // `convert to uppercase` | `convert to lowercase`
+            // `convert to uppercase` | `convert to lowercase` | `convert <N> <from_unit> to <to_unit>`
             "convert" => {
                 self.advance();
-                let _ = self.consume_word_ci("to");
-                let uppercase = if self.consume_word_ci("uppercase") || self.consume_word_ci("upper") {
-                    true
-                } else {
-                    let _ = self.consume_word_ci("lowercase");
-                    let _ = self.consume_word_ci("lower");
-                    false
-                };
-                Ok(CommandKind::ConvertCase { uppercase })
+                if self.consume_word_ci("to") {
+                    let uppercase =
+                        if self.consume_word_ci("uppercase") || self.consume_word_ci("upper") {
+                            true
+                        } else {
+                            let _ = self.consume_word_ci("lowercase");
+                            let _ = self.consume_word_ci("lower");
+                            false
+                        };
+                    return Ok(CommandKind::ConvertCase { uppercase });
+                }
+                let amount = self.parse_expr()?;
+                let from_unit = self.expect_ident()?;
+                self.expect_word_ci("to")?;
+                let to_unit = self.expect_ident()?;
+                Ok(CommandKind::ConvertUnits {
+                    amount,
+                    from_unit,
+                    to_unit,
+                })
             }
             // `split by "<delim>" taking column <N>`
             "split" => {
@@ -2592,6 +2822,22 @@ impl Parser {
                     key,
                 })
             }
+            // `watch and test [in "<dir>"]`
+            "watch" if self.peek_n_word_ci(1, "and") && self.peek_n_word_ci(2, "test") => {
+                self.advance();
+                self.advance();
+                self.advance();
+                let mut directory = None;
+                if !self.is_command_boundary()
+                    && (self.peek_word_ci("in") || self.peek_word_ci("inside"))
+                    && !self.is_in_background_clause()
+                {
+                    self.advance();
+                    self.skip_fillers();
+                    directory = Some(self.parse_arg_expr()?);
+                }
+                Ok(CommandKind::WatchAndTest { directory })
+            }
             // `watch folder "<dir>" [matching "<glob>"] and whenever files change run "<cmd>"`
             "watch" if self.peek_n_word_ci(1, "folder") || self.peek_n_word_ci(1, "directory") => {
                 self.advance();
@@ -2632,7 +2878,26 @@ impl Parser {
                     Ok(CommandKind::HashText { text: target })
                 }
             }
-            // `generate secret [length <N>]`
+            // `generate gitignore for "<stack>"` | `generate readme for "<name>"` | `generate uuid` | `generate secret [length <N>]`
+            "generate" if self.peek_n_word_ci(1, "gitignore") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("for");
+                let stack = self.parse_arg_expr()?;
+                Ok(CommandKind::GenerateGitignore { stack })
+            }
+            "generate" if self.peek_n_word_ci(1, "readme") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("for");
+                let project_name = self.parse_arg_expr()?;
+                Ok(CommandKind::GenerateReadme { project_name })
+            }
+            "generate" if self.peek_n_word_ci(1, "uuid") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::GenerateUuid)
+            }
             "generate" if self.peek_n_word_ci(1, "secret") => {
                 self.advance();
                 self.advance();
@@ -2688,12 +2953,159 @@ impl Parser {
                 Ok(CommandKind::CallFunction { name, args })
             }
 
+            // v5 Builders & Power-User Verbs:
+            "clean" if self.peek_n_word_ci(1, "project") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::CleanProject)
+            }
+            "serve" if self.peek_n_word_ci(1, "folder") || self.peek_n_word_ci(1, "directory") => {
+                self.advance();
+                self.advance();
+                let dir = self.parse_arg_expr()?;
+                let mut port = None;
+                if self.consume_word_ci("on") {
+                    let _ = self.consume_word_ci("port");
+                    port = Some(self.parse_expr()?);
+                } else if self.consume_word_ci("port") {
+                    port = Some(self.parse_expr()?);
+                }
+                Ok(CommandKind::ServeFolder { dir, port })
+            }
+            "snapshot" if self.peek_n_word_ci(1, "folder") || self.peek_n_word_ci(1, "directory") => {
+                self.advance();
+                self.advance();
+                let dir = self.parse_arg_expr()?;
+                self.expect_word_ci("as")?;
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::SnapshotFolder { dir, name })
+            }
+            "restore" if self.peek_n_word_ci(1, "snapshot") => {
+                self.advance();
+                self.advance();
+                let name = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let target_dir = self.parse_arg_expr()?;
+                Ok(CommandKind::RestoreSnapshot { name, target_dir })
+            }
+            "repair" if self.peek_n_word_ci(1, "system") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("setup");
+                Ok(CommandKind::RunDoctor { fix: true })
+            }
+            "fix" if self.peek_n_word_ci(1, "last") && self.peek_n_word_ci(2, "error") => {
+                self.advance();
+                self.advance();
+                self.advance();
+                Ok(CommandKind::FixLastError)
+            }
+            "monitor" => {
+                self.advance();
+                let pipeline_cmd = self.parse_arg_expr()?;
+                let mut interval_secs = None;
+                if self.consume_word_ci("every") {
+                    interval_secs = Some(self.parse_expr()?);
+                    let _ = self.consume_word_ci("seconds");
+                    let _ = self.consume_word_ci("second");
+                }
+                Ok(CommandKind::MonitorPipeline {
+                    pipeline_cmd,
+                    interval_secs,
+                })
+            }
+            "benchmark" => {
+                self.advance();
+                let command = self.parse_arg_expr()?;
+                let repeat = if self.consume_word_ci("repeat") {
+                    let r = self.parse_expr()?;
+                    let _ = self.consume_word_ci("times");
+                    Some(r)
+                } else {
+                    None
+                };
+                Ok(CommandKind::Benchmark { command, repeat })
+            }
+            "load" if self.peek_n_word_ci(1, "test") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("url");
+                let url = self.parse_arg_expr()?;
+                let mut requests = None;
+                let mut concurrency = None;
+                loop {
+                    if self.consume_word_ci("requests") {
+                        requests = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("concurrency") {
+                        concurrency = Some(self.parse_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                Ok(CommandKind::LoadTestUrl {
+                    url,
+                    requests,
+                    concurrency,
+                })
+            }
+            "encode" => {
+                self.advance();
+                let text = self.parse_expr()?;
+                let _ = self.consume_word_ci("as");
+                let format = self.expect_ident()?;
+                Ok(CommandKind::EncodeText { text, format })
+            }
+            "decode" => {
+                self.advance();
+                let text = self.parse_expr()?;
+                let _ = self.consume_word_ci("from");
+                let format = self.expect_ident()?;
+                Ok(CommandKind::DecodeText { text, format })
+            }
+            "sleep" if self.peek_n_word_ci(1, "for") => {
+                self.advance();
+                self.advance();
+                let amount = self.parse_expr()?;
+                let unit = if !self.is_command_boundary() {
+                    self.expect_ident()?
+                } else {
+                    "seconds".to_string()
+                };
+                Ok(CommandKind::SleepFor { amount, unit })
+            }
+            "wake" if self.peek_n_word_ci(1, "device") => {
+                self.advance();
+                self.advance();
+                let mac = self.parse_arg_expr()?;
+                Ok(CommandKind::WakeDevice { mac })
+            }
+            "bookmark" => {
+                self.advance();
+                let _ = self.consume_word_ci("folder");
+                let dir = self.parse_arg_expr()?;
+                self.expect_word_ci("as")?;
+                let alias = self.parse_arg_expr()?;
+                Ok(CommandKind::BookmarkFolder { dir, alias })
+            }
+            "jump" if self.peek_n_word_ci(1, "to") => {
+                self.advance();
+                self.advance();
+                let alias = self.parse_arg_expr()?;
+                Ok(CommandKind::JumpToBookmark { alias })
+            }
+
             // Explicit external command runner:
             // `run "uname -a"` (shell_string = true if 1 quoted string with spaces and no extra args)
             // OR `run git status` / `run "git" with "status"`
             "run" | "execute" | "running" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("system") && self.peek_n_word_ci(1, "doctor") {
+                    self.advance();
+                    self.advance();
+                    let fix = self.consume_word_ci("fix");
+                    return Ok(CommandKind::RunDoctor { fix });
+                }
                 if self.consume_word_ci("powershell") {
                     let command = self.parse_arg_expr()?;
                     return Ok(CommandKind::RunPowerShell { command });

@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod intellisense;
+pub mod monitor;
 pub mod palette;
 
 use crate::engine::value::{format_records_table, parse_records_from_json_str};

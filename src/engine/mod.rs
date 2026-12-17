@@ -79,6 +79,12 @@ pub struct Engine {
     pub(crate) output_override: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     /// Optional simulated stdin stream for testing interactive prompts deterministically.
     pub input_override: Option<Arc<Mutex<Box<dyn BufRead + Send>>>>,
+    /// Most recent failed command summary (for `fix last error` and `Ctrl+F`).
+    pub last_failed_command: Option<String>,
+    /// Most recent error detail string (for `fix last error` and `Ctrl+F`).
+    pub last_error_message: Option<String>,
+    /// HTTP response captured by `respond with text|json <expr>` inside a `listen` route.
+    pub(crate) pending_http_response: Option<(String, String)>,
     in_trap_handler: bool,
     exit_trap_executed: bool,
 }
@@ -107,6 +113,9 @@ impl Engine {
             debug: DebugState::default(),
             output_override: None,
             input_override: None,
+            last_failed_command: None,
+            last_error_message: None,
+            pending_http_response: None,
             in_trap_handler: false,
             exit_trap_executed: false,
         }
@@ -137,6 +146,9 @@ impl Engine {
             }),
             output_override: self.output_override.clone(),
             input_override: self.input_override.clone(),
+            last_failed_command: self.last_failed_command.clone(),
+            last_error_message: self.last_error_message.clone(),
+            pending_http_response: None,
             in_trap_handler: self.in_trap_handler,
             exit_trap_executed: false,
         }
@@ -189,8 +201,41 @@ impl Engine {
 
     /// Evaluates and executes a `.hsb` script string.
     pub fn eval_source(&mut self, source: &str) -> Result<i32> {
-        let program = parse_script(source)?;
-        self.execute_program(&program)
+        let program = match parse_script(source) {
+            Ok(p) => p,
+            Err(e) => {
+                self.last_failed_command = Some(source.trim().to_string());
+                self.last_error_message = Some(e.to_string());
+                return Err(e);
+            }
+        };
+        match self.execute_program(&program) {
+            Ok(code) => {
+                if code != 0 {
+                    let is_fix_cmd = matches!(
+                        program.statements.last(),
+                        Some(Statement::CommandChain(c))
+                            if matches!(
+                                c.first.stages.last().map(|s| &s.kind),
+                                Some(crate::grammar::ast::CommandKind::FixLastError)
+                            )
+                    );
+                    if !is_fix_cmd {
+                        self.last_failed_command = Some(source.trim().to_string());
+                        if self.last_error_message.is_none() {
+                            self.last_error_message =
+                                Some(format!("Command exited with code {}", code));
+                        }
+                    }
+                }
+                Ok(code)
+            }
+            Err(e) => {
+                self.last_failed_command = Some(source.trim().to_string());
+                self.last_error_message = Some(e.to_string());
+                Err(e)
+            }
+        }
     }
 
     /// Executes a parsed [`Program`].
@@ -302,7 +347,24 @@ impl Engine {
             _ => {}
         }
 
-        let sig = self.execute_statement_inner(stmt)?;
+        let sig = match self.execute_statement_inner(stmt) {
+            Ok(s) => s,
+            Err(e) => {
+                let is_fix = matches!(
+                    stmt,
+                    Statement::CommandChain(c)
+                        if matches!(
+                            c.first.stages.last().map(|s| &s.kind),
+                            Some(crate::grammar::ast::CommandKind::FixLastError)
+                        )
+                );
+                if !is_fix {
+                    self.last_failed_command = Some(summary.clone());
+                    self.last_error_message = Some(e.to_string());
+                }
+                return Err(e);
+            }
+        };
 
         if self.debug.mode == ExecutionMode::Trace {
             match stmt {
@@ -685,9 +747,60 @@ impl Engine {
                 Ok(ControlFlowSignal::None)
             }
 
+            Statement::ListenServer { port, routes } => {
+                let p = match port {
+                    Some(pe) => self.eval_expr(pe)?.as_int()? as u16,
+                    None => 5000,
+                };
+                let mut stdout: Box<dyn Write + Send> = match &self.output_override {
+                    Some(arc) => Box::new(crate::engine::pipeline::SharedWriter(arc.clone())),
+                    None => Box::new(io::stdout()),
+                };
+                let code =
+                    crate::builders::web_server::run_listen_server(self, p, routes, &mut stdout)?;
+                self.last_exit_code = code;
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::HttpRespond { kind, expr } => {
+                let val = self.eval_expr(expr)?;
+                let (ct, body) = match kind {
+                    crate::grammar::ast::HttpResponseKind::Json => {
+                        let json_str = match &val {
+                            Value::String(s)
+                                if (s.trim_start().starts_with('{')
+                                    || s.trim_start().starts_with('['))
+                                    && serde_json::from_str::<serde_json::Value>(s).is_ok() =>
+                            {
+                                s.clone()
+                            }
+                            _ => serde_json::to_string(&val.to_json())?,
+                        };
+                        ("application/json".to_string(), json_str)
+                    }
+                    crate::grammar::ast::HttpResponseKind::Text => {
+                        ("text/plain".to_string(), val.to_string())
+                    }
+                };
+                self.pending_http_response = Some((ct, body));
+                self.last_exit_code = 0;
+                Ok(ControlFlowSignal::None)
+            }
+
             Statement::CommandChain(chain) => {
+                let is_fix = matches!(
+                    chain.first.stages.last().map(|s| &s.kind),
+                    Some(crate::grammar::ast::CommandKind::FixLastError)
+                );
                 let code = self.execute_command_chain(chain)?;
                 self.last_exit_code = code;
+                if code != 0 && !is_fix {
+                    self.last_failed_command = Some(crate::engine::debug::describe_chain(chain));
+                    if self.last_error_message.is_none() {
+                        self.last_error_message =
+                            Some(format!("Command exited with code {}", code));
+                    }
+                }
                 Ok(ControlFlowSignal::None)
             }
         }

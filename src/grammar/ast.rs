@@ -146,8 +146,32 @@ pub enum Statement {
         condition: Condition,
         message: Option<Expr>,
     },
+    /// `listen [on port <N>] do ... end`
+    ListenServer {
+        port: Option<Expr>,
+        routes: Vec<HttpRoute>,
+    },
+    /// `respond with text|json <expr>`
+    HttpRespond {
+        kind: HttpResponseKind,
+        expr: Expr,
+    },
     /// A chained command/pipeline execution (`cmd1 then cmd2 and if that succeeds cmd3 [in background]`)
     CommandChain(CommandChain),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpResponseKind {
+    Text,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpRoute {
+    pub method: String,
+    pub path: String,
+    pub body_var: Option<String>,
+    pub body: Vec<Statement>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -701,6 +725,157 @@ pub enum CommandKind {
     /// `generate secret [length <N>]`
     GenerateSecret {
         length: Option<Expr>,
+    },
+    /// v5 Smart Project Autopilot & Auto-Port 5000:
+    /// `list projects [in "<dir>"]`
+    ListProjects {
+        directory: Option<Expr>,
+    },
+    /// `open project ["<name_or_path>"]`
+    OpenProject {
+        target: Option<Expr>,
+    },
+    /// `start project [on port <N>]`
+    StartProject {
+        port: Option<Expr>,
+    },
+    /// `clean project`
+    CleanProject,
+    /// `count code lines [in "<dir>"]`
+    CountCodeLines {
+        directory: Option<Expr>,
+    },
+    /// `generate gitignore for "<stack>"`
+    GenerateGitignore {
+        stack: Expr,
+    },
+    /// `generate readme for "<project_name>"`
+    GenerateReadme {
+        project_name: Expr,
+    },
+    /// `watch and test [in "<dir>"]`
+    WatchAndTest {
+        directory: Option<Expr>,
+    },
+    /// v5 HTTP Static Server:
+    /// `serve folder "<dir>" [on port <N>]`
+    ServeFolder {
+        dir: Expr,
+        port: Option<Expr>,
+    },
+    /// v5 Content-Addressed Snapshots:
+    /// `snapshot folder "<dir>" as "<name>"`
+    SnapshotFolder {
+        dir: Expr,
+        name: Expr,
+    },
+    /// `restore snapshot "<name>" to "<dir>"`
+    RestoreSnapshot {
+        name: Expr,
+        target_dir: Expr,
+    },
+    /// `list snapshots`
+    ListSnapshots,
+    /// `delete snapshot "<name>"`
+    DeleteSnapshot {
+        name: Expr,
+    },
+    /// v5 Zero-Symbol English Patterns:
+    /// `extract pattern "<english_pattern>" [as "<field>"] [from "<file>"]`
+    ExtractPattern {
+        pattern: Expr,
+        field: Option<Expr>,
+        source: Option<Expr>,
+    },
+    /// `keep lines matching pattern "<english_pattern>"`
+    KeepLinesMatchingPattern {
+        pattern: Expr,
+    },
+    /// `replace pattern "<english_pattern>" with "<replacement>"`
+    ReplacePattern {
+        pattern: Expr,
+        replacement: Expr,
+    },
+    /// v5 System Doctor, Error Fix & Live Monitor:
+    /// `run system doctor` / `repair system setup`
+    RunDoctor {
+        fix: bool,
+    },
+    /// `fix last error`
+    FixLastError,
+    /// `monitor "<hsb_pipeline>" [every <N> seconds]`
+    MonitorPipeline {
+        pipeline_cmd: Expr,
+        interval_secs: Option<Expr>,
+    },
+    /// v5 Complete Pure-English Power-User Suite:
+    /// `benchmark "<cmd_or_hsb>" [repeat <N> times]`
+    Benchmark {
+        command: Expr,
+        repeat: Option<Expr>,
+    },
+    /// `load test url "<url>" [requests <N>] [concurrency <C>]`
+    LoadTestUrl {
+        url: Expr,
+        requests: Option<Expr>,
+        concurrency: Option<Expr>,
+    },
+    /// `encode "<text>" as base64|hex|url`
+    EncodeText {
+        text: Expr,
+        format: String,
+    },
+    /// `decode "<text>" from base64|hex|url`
+    DecodeText {
+        text: Expr,
+        format: String,
+    },
+    /// `generate uuid`
+    GenerateUuid,
+    /// `show current timestamp`
+    ShowTimestamp,
+    /// `sleep for <N> seconds|milliseconds`
+    SleepFor {
+        amount: Expr,
+        unit: String,
+    },
+    /// `convert <N> <from_unit> to <to_unit>`
+    ConvertUnits {
+        amount: Expr,
+        from_unit: String,
+        to_unit: String,
+    },
+    /// `show local ip`
+    ShowLocalIp,
+    /// `show public ip`
+    ShowPublicIp,
+    /// `wake device "<mac_address>"`
+    WakeDevice {
+        mac: Expr,
+    },
+    /// `bookmark folder "<dir>" as "<alias>"`
+    BookmarkFolder {
+        dir: Expr,
+        alias: Expr,
+    },
+    /// `jump to "<alias>"`
+    JumpToBookmark {
+        alias: Expr,
+    },
+    /// `list bookmarks`
+    ListBookmarks,
+    /// `save note "<text>" [tagged "<tag>"]`
+    SaveNote {
+        text: Expr,
+        tag: Option<Expr>,
+    },
+    /// `list notes [tagged "<tag>"]`
+    ListNotes {
+        tag: Option<Expr>,
+    },
+    /// `search notes for "<query>"`
+    SearchNotes {
+        query: Expr,
     },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {

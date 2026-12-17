@@ -94,6 +94,14 @@ pub enum PreparedBuiltin {
     JoinLines {
         separator: String,
     },
+    /// v5 Zero-Symbol Pure-English Pattern Stream Filters:
+    KeepLinesMatchingPattern {
+        pattern: String,
+    },
+    ReplacePattern {
+        pattern: String,
+        replacement: String,
+    },
 }
 
 impl PreparedBuiltin {
@@ -707,6 +715,20 @@ impl PreparedBuiltin {
                 let _ = stdout.flush();
                 0
             }
+
+            PreparedBuiltin::KeepLinesMatchingPattern { pattern } => {
+                crate::builders::patterns::keep_lines_matching(&pattern, stdin, &mut stdout)
+            }
+
+            PreparedBuiltin::ReplacePattern {
+                pattern,
+                replacement,
+            } => crate::builders::patterns::replace_pattern_stream(
+                &pattern,
+                &replacement,
+                stdin,
+                &mut stdout,
+            ),
         }
     }
 }

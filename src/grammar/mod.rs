@@ -43,7 +43,8 @@ pub fn needs_continuation(source: &str) -> bool {
                 }
                 if at_stmt_start {
                     match lower.as_str() {
-                        "if" | "for" | "while" | "repeat" | "try" | "define" | "function" => {
+                        "if" | "for" | "while" | "repeat" | "try" | "define" | "function"
+                        | "listen" | "when" => {
                             depth += 1;
                         }
                         "test" => {
@@ -297,4 +298,46 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "restart service",
     "please",
     "end",
+    "list projects",
+    "open project",
+    "start project",
+    "clean project",
+    "count code lines",
+    "generate gitignore for",
+    "generate readme for",
+    "watch and test",
+    "serve folder",
+    "listen on port",
+    "when get",
+    "when post",
+    "respond with text",
+    "respond with json",
+    "snapshot folder",
+    "restore snapshot",
+    "list snapshots",
+    "delete snapshot",
+    "extract pattern",
+    "keep lines matching pattern",
+    "replace pattern",
+    "run system doctor",
+    "repair system setup",
+    "fix last error",
+    "monitor",
+    "benchmark",
+    "load test url",
+    "encode",
+    "decode",
+    "generate uuid",
+    "show current timestamp",
+    "sleep for",
+    "convert",
+    "show local ip",
+    "show public ip",
+    "wake device",
+    "bookmark folder",
+    "jump to",
+    "list bookmarks",
+    "save note",
+    "list notes",
+    "search notes for",
 ];

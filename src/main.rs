@@ -148,6 +148,12 @@ enum PkgCommand {
         #[arg(long, default_value_t = 7474)]
         port: u16,
     },
+    /// Audit system setup health (`PATH`, desktop launcher, config store, vault, tools)
+    Doctor {
+        /// Automatically repair missing Hashbrowny directories and config files
+        #[arg(long)]
+        fix: bool,
+    },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
     /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
@@ -250,6 +256,13 @@ fn try_main() -> Result<i32> {
             }
             PkgCommand::Playground { port } => {
                 run_playground(port)?;
+            }
+            PkgCommand::Doctor { fix } => {
+                let records = hashbrowny::builders::doctor::run_doctor(fix)?;
+                print!(
+                    "{}",
+                    hashbrowny::engine::value::format_records_table(&records)
+                );
             }
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;

@@ -155,6 +155,10 @@ pub fn describe_statement(stmt: &Statement) -> String {
         Statement::WithSpinner { .. } => "with spinner ... run ...".to_string(),
         Statement::TestBlock { .. } => "test \"...\" do ... end".to_string(),
         Statement::Assert { .. } => "assert <condition>".to_string(),
+        Statement::ListenServer { routes, .. } => {
+            format!("listen ({} route(s)) do ... end", routes.len())
+        }
+        Statement::HttpRespond { kind, .. } => format!("respond with {:?} <expr>", kind),
         Statement::CommandChain(chain) => describe_chain(chain),
     }
 }
@@ -256,6 +260,21 @@ pub fn is_mutating_command(kind: &CommandKind) -> bool {
             | CommandKind::RemoteSend { .. }
             | CommandKind::RemoteFetch { .. }
             | CommandKind::WatchFolder { .. }
+            | CommandKind::OpenProject { .. }
+            | CommandKind::StartProject { .. }
+            | CommandKind::CleanProject
+            | CommandKind::GenerateGitignore { .. }
+            | CommandKind::GenerateReadme { .. }
+            | CommandKind::WatchAndTest { .. }
+            | CommandKind::ServeFolder { .. }
+            | CommandKind::SnapshotFolder { .. }
+            | CommandKind::RestoreSnapshot { .. }
+            | CommandKind::DeleteSnapshot { .. }
+            | CommandKind::RunDoctor { fix: true }
+            | CommandKind::WakeDevice { .. }
+            | CommandKind::BookmarkFolder { .. }
+            | CommandKind::JumpToBookmark { .. }
+            | CommandKind::SaveNote { .. }
             | CommandKind::External { .. }
     )
 }
