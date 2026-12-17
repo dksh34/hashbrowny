@@ -1,50 +1,54 @@
 # Hashbrowny (`hsb`)
 
-**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming and PowerShell-style structured object pipelines.
+**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in shell compilation, sandboxed WebAssembly plugins, and a built-in IDE studio & Language Server.
 
-## Highlights (Phase 1 + Phase 2 + Phase 3 + Phase 4)
+## Highlights (v1 Phases 1–4 + v2)
 
 - **Pure Structured English**: `please set x to 10`, `find text "error" in "app.log" then sort lines saving output to "out.txt"`.
-- **VS Code-Style Predictive Studio CLI (Phase 4)**:
-  - `hsb --studio` (or `--ui`) launches the pure-Rust `ratatui` Studio IDE with `Ctrl+P` Fuzzy Command Palette, `<placeholder>` `Tab`/`Shift+Tab` tab-stops, dimmed inline Ghost-Text IntelliSense (`Right`/`Tab`), context-aware completions (`FilePath`, `ConfigKey`, `ModuleName`, variables), real-time syntax highlighting, live cross-OS footer hints, and clean TTY handoff for interactive tools (`nvim`, `htop`).
-  - Pressing `Ctrl+P` inside the standard `hsb >` REPL toggles seamlessly into Studio mode mid-session without losing shell state.
-- **Dual-Lane Streaming & Object Pipelines**:
-  - Real OS-level `os_pipe` byte/line streams (`read file`, `find text`, `sort lines`, `first/last N lines`, external binaries).
-  - Cross-OS structured object queries: `get processes where memory is greater than 500mb then select name, pid`, `show open ports then sort by port`, `spotlight search "config" in "src"`, `where`, `select`, `sort by`, `as json`, `as table`, `from json`.
-- **Full Cross-Platform OS Backends**:
-  - **Linux**: POSIX job control & `tcsetpgrp`, `/proc` process & socket inspection, `systemd`, `apt`/`dnf`/`pacman`/`zypper`/`apk`, `.deb`/`.rpm`/`.desktop` packaging.
-  - **Windows**: Win32 Job Objects, `SetConsoleCtrlHandler` / `GenerateConsoleCtrlEvent`, `winreg` Registry, SCM, `winget`, PowerShell JSON interop, WiX `.msi` & Inno Setup packaging.
-  - **macOS**: POSIX job control + `ps` RSS process enumeration, Homebrew (`brew`), `launchd` (`launchctl`), `defaults` plist settings, and native `Hashbrowny.app` / `.pkg` / `.dmg` packaging (`installers/macos/`).
-- **Cross-OS Universal Builders & Legacy Shims**:
-  - Virtualized Registry & Config Store (`set config key`, `read config key`, `delete config key`).
-  - Universal Scheduler (`schedule`, `list scheduled tasks`, `unschedule`) backed by `schtasks`, `systemd` user timers / `cron`, and `launchd`.
-  - Desktop & macOS-Inspired Builders: `notify "<title>" with "<msg>"`, `spotlight search "<query>" [in "<dir>"]`, `open app "<name>"`, `open url "<url>"`, `keep awake for <N> <unit>` / `keep awake while running "<cmd>"`.
-  - Universal Clipboard (`copy ... to clipboard`, `paste from clipboard`), Network/Port Manager (`show open ports`, `stop process on port <N>`, `fetch json from "<url>"`, `download "<url>" to "<path>"`), Archive Builder (`compress`, `extract` for `.zip` and `.tar.gz`), and PowerShell JSON interop (`run powershell "<cmd>"`).
-  - Automatic Legacy Shims (`ipconfig`, `pbcopy`, `pbpaste`, `clip`, `dir`, `open`, `mdfind`, `defaults`, `caffeinate`, `say`) when missing on the host OS.
-- **Built-in Package Manager**: `hsb init`, `hsb install <git-url-or-pkg>`, `hsb remove <pkg>`, `hsb publish`, plus in-script `install module`, `remove module`, and `load module "<pkg>"`.
-- **Grammar Introspection Registry**: `hsb --dump-registry` exposes typed command metadata and next-token predictions.
+- **v2 Universal Cross-OS Feature Matrix (Linux, Windows, macOS)**:
+  - **Structured Data**: `query json|yaml|toml "<path>" in "<file>"`, `set json "<path>" in "<file>" to <val>`.
+  - **Unified Telemetry**: `get system info`, `get cpu usage`, `get memory usage`, `get disk usage` / `get drives` (all emitting `StreamRecord` pipelines).
+  - **Filesystem Links & Permissions**: `link "<src>" to "<dest>"`, `make "<file>" executable`.
+  - **Persistent `PATH` Manager**: `add "<dir>" to user path`, `remove "<dir>" from user path`, `list path entries`.
+  - **Structured Event & Audit Log**: `log event "<msg>" with level "error"`, `get event logs where level is "error"`.
+  - **Cross-OS Secret Vault / Keychain**: `save secret "<key>" as "<val>"`, `read secret "<key>"`, `delete secret "<key>"`.
+  - **Universal Safe Trash & Terminal QuickLook**: `trash "<path>"`, `empty trash`, `preview "<file>"`.
+- **Zero-Lock-In Shell Transpiler (`hsb compile` / `--to-bash` / `--to-ps1`)**:
+  - Deterministically compiles `.hsb` ASTs to standalone POSIX Bash, Zsh, or PowerShell scripts.
+- **Sandboxed WebAssembly Plugin Runtime (`wasmi`)**:
+  - Fuel-metered WASM plugin host ABI (`hsb_log`, `hsb_read_input`, `hsb_write_output`, `hsb_get_env`) supporting `.wasm` packages via `hsb install`, `hsb publish`, `load module`, and `run wasm`.
+- **Built-in JSON-RPC Language Server (`hsb lsp`)**:
+  - Live syntax diagnostics (caret spans + `"Did you mean...?"` suggestions), hover docs, document symbols, and autocomplete for VS Code, Cursor, and Neovim.
+- **Dry-Run, Execution Tracing & Step Debugger**:
+  - `hsb --dry-run <script.hsb>`, `hsb --trace <script.hsb>`, and interactive `hsb debug <script.hsb>` (`step`, `next`, `print <var>`, `vars`, `continue`).
+- **VS Code-Style Predictive Studio CLI (`hsb --studio` / `Ctrl+P`)**:
+  - Pure-Rust `ratatui` Studio IDE with fuzzy Command Palette, `<placeholder>` tab-stops, dimmed inline Ghost-Text IntelliSense, syntax highlighting, and clean TTY handoff for interactive tools (`nvim`, `htop`).
+- **Dual-Lane Streaming & Cross-OS Backends**:
+  - OS pipes (`os_pipe`) with concurrent user-function stages & cohesive background chains (`... in background`), structured object stages (`where`, `select`, `sort by`, `as json`, `as table`), Win32 Job Objects/`winreg`/`winget`, macOS `brew`/`launchctl`/`defaults`, Linux `/proc`/`systemd`/`apt`, and legacy shims.
+
+## Quick Web Installers
+
+```bash
+# Linux & macOS (one-line installer with SHA256 verification)
+curl -fsSL https://raw.githubusercontent.com/dksh34/hashbrowny/main/installers/web/install.sh | sh
+```
+
+```powershell
+# Windows (one-line PowerShell installer with SHA256 verification & Start Menu launcher)
+irm https://raw.githubusercontent.com/dksh34/hashbrowny/main/installers/web/install.ps1 | iex
+```
 
 ## Building & Running
 
 ```bash
-# Launch standard interactive `hsb >` shell (press Ctrl+P anytime for Studio Palette)
+# Launch interactive `hsb >` shell (press Ctrl+P anytime for Studio Palette)
 cargo run
 
-# Launch VS Code-style Predictive Studio CLI directly
+# Launch Predictive Studio CLI, transpiler, debugger, or Language Server
 cargo run -- --studio
-
-# Run a `.hsb` script
-cargo run -- examples/showcase.hsb
-
-# Execute an inline structured English command
-cargo run -- -c 'set x to 10; show "x is {x}"'
-
-# Inspect the Grammar Introspection Registry
-cargo run -- --dump-registry
-
-# Install system-wide on Linux (/usr/local/bin/hsb + desktop launcher + SVG icon)
-./installers/linux/install.sh
-
-# Install system-wide on macOS (/Applications/Hashbrowny.app + /usr/local/bin/hsb)
-./installers/macos/install.sh
+cargo run -- --to-bash examples/showcase.hsb
+cargo run -- --to-ps1 examples/showcase.hsb
+cargo run -- --dry-run examples/showcase.hsb
+cargo run -- debug examples/showcase.hsb
+cargo run -- lsp
 ```
