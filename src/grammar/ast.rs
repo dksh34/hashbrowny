@@ -71,11 +71,12 @@ pub enum Statement {
         branches: Vec<(Condition, Vec<Statement>)>,
         else_branch: Option<Vec<Statement>>,
     },
-    /// `for each item in expr ... end` (or `for each k, v in map ... end`)
+    /// `for each item in expr [with progress bar "label"] ... end` (or `for each k, v in map ... end`)
     ForEach {
         key_var: Option<String>,
         item_var: String,
         iterable: Expr,
+        progress_label: Option<Expr>,
         body: Vec<Statement>,
     },
     /// `while <cond> ... end`
@@ -111,6 +112,30 @@ pub enum Statement {
     Exit(Option<Expr>),
     Break,
     Continue,
+    /// `ask [secret] "<prompt>" [default "<val>"] saving to <var>`
+    AskPrompt {
+        prompt: Expr,
+        default: Option<Expr>,
+        secret: bool,
+        target_var: String,
+    },
+    /// `confirm "<prompt>" [default yes|no] saving to <var>`
+    ConfirmPrompt {
+        prompt: Expr,
+        default_yes: bool,
+        target_var: String,
+    },
+    /// `choose one from <list> [with prompt "<msg>"] saving to <var>`
+    ChoosePrompt {
+        options: Expr,
+        prompt: Option<Expr>,
+        target_var: String,
+    },
+    /// `with spinner "<msg>" run <pipeline>`
+    WithSpinner {
+        message: Expr,
+        pipeline: Pipeline,
+    },
     /// A chained command/pipeline execution (`cmd1 then cmd2 and if that succeeds cmd3 [in background]`)
     CommandChain(CommandChain),
 }

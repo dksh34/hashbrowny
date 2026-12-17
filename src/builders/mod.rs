@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod data;
 pub mod desktop;
 pub mod devops;
+pub mod interactive;
 pub mod network;
 pub mod registry_store;
 pub mod remote;

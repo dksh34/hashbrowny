@@ -390,6 +390,67 @@ fn emit_stmt(stmt: &Statement, target: TargetShell, depth: usize, out: &mut Stri
         }
         Statement::Break => out.push_str(&format!("{}break\n", pad)),
         Statement::Continue => out.push_str(&format!("{}continue\n", pad)),
+        Statement::AskPrompt {
+            prompt,
+            secret,
+            target_var,
+            ..
+        } => {
+            let p = compile_expr(prompt, target);
+            if target.is_pwsh() {
+                if *secret {
+                    out.push_str(&format!(
+                        "{}${} = Read-Host -Prompt {} -AsSecureString\n",
+                        pad, target_var, p
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{}${} = Read-Host -Prompt {}\n",
+                        pad, target_var, p
+                    ));
+                }
+            } else {
+                let silent = if *secret { "-s " } else { "" };
+                out.push_str(&format!(
+                    "{}read -r {}-p {} {}\n",
+                    pad, silent, p, target_var
+                ));
+            }
+        }
+        Statement::ConfirmPrompt {
+            prompt, target_var, ..
+        } => {
+            let p = compile_expr(prompt, target);
+            if target.is_pwsh() {
+                out.push_str(&format!(
+                    "{}${} = (Read-Host \"{} [y/n]\") -match '^[yY]'\n",
+                    pad, target_var, p.trim_matches('"')
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{}read -r -p {} {}\n",
+                    pad, p, target_var
+                ));
+            }
+        }
+        Statement::ChoosePrompt {
+            options,
+            target_var,
+            ..
+        } => {
+            let opts = compile_iterable(options, target);
+            if target.is_pwsh() {
+                out.push_str(&format!("{}${} = ({})[0]\n", pad, target_var, opts));
+            } else {
+                out.push_str(&format!(
+                    "{}select {} in {}; do break; done\n",
+                    pad, target_var, opts
+                ));
+            }
+        }
+        Statement::WithSpinner { pipeline, .. } => {
+            out.push_str(&format!("{}{}\n", pad, compile_pipeline(pipeline, target)));
+        }
         Statement::CommandChain(chain) => {
             let mut line = compile_pipeline(&chain.first, target);
             for (op, next) in &chain.rest {

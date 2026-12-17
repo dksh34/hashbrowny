@@ -28,10 +28,11 @@ use crate::os::{current_platform, OsPlatform};
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct UserFunction {
@@ -75,6 +76,8 @@ pub struct Engine {
     pub debug: DebugState,
     /// Optional redirected stdout sink for concurrent user-function pipeline stages.
     pub(crate) output_override: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
+    /// Optional simulated stdin stream for testing interactive prompts deterministically.
+    pub input_override: Option<Arc<Mutex<Box<dyn BufRead + Send>>>>,
     in_trap_handler: bool,
     exit_trap_executed: bool,
 }
@@ -102,6 +105,7 @@ impl Engine {
             interactive_mode: false,
             debug: DebugState::default(),
             output_override: None,
+            input_override: None,
             in_trap_handler: false,
             exit_trap_executed: false,
         }
@@ -131,6 +135,7 @@ impl Engine {
                 other => other,
             }),
             output_override: self.output_override.clone(),
+            input_override: self.input_override.clone(),
             in_trap_handler: self.in_trap_handler,
             exit_trap_executed: false,
         }
@@ -460,10 +465,17 @@ impl Engine {
                 key_var,
                 item_var,
                 iterable,
+                progress_label,
                 body,
             } => {
                 let items = self.eval_iterable(iterable)?;
-                for (k, v) in items {
+                let total = items.len();
+                let label = match progress_label {
+                    Some(e) => Some(self.eval_arg_single(e)?),
+                    None => None,
+                };
+                let started = Instant::now();
+                for (idx, (k, v)) in items.into_iter().enumerate() {
                     if self.check_and_handle_cancel()? {
                         return Ok(ControlFlowSignal::Exit(130));
                     }
@@ -474,7 +486,16 @@ impl Engine {
                         );
                     }
                     self.set_var(item_var.clone(), v);
-                    match self.execute_block(body)? {
+                    let sig = self.execute_block(body)?;
+                    if let Some(ref lbl) = label {
+                        crate::builders::interactive::render_progress_bar(
+                            lbl,
+                            idx + 1,
+                            total,
+                            started,
+                        );
+                    }
+                    match sig {
                         ControlFlowSignal::None | ControlFlowSignal::Continue => continue,
                         ControlFlowSignal::Break => break,
                         other => return Ok(other),
@@ -577,6 +598,73 @@ impl Engine {
 
             Statement::Break => Ok(ControlFlowSignal::Break),
             Statement::Continue => Ok(ControlFlowSignal::Continue),
+
+            Statement::AskPrompt {
+                prompt,
+                default,
+                secret,
+                target_var,
+            } => {
+                let p = self.eval_arg_single(prompt)?;
+                let def = match default {
+                    Some(d) => Some(self.eval_arg_single(d)?),
+                    None => None,
+                };
+                let ans = crate::builders::interactive::ask_prompt(
+                    &p,
+                    def.as_deref(),
+                    *secret,
+                    self.input_override.as_ref(),
+                )?;
+                self.set_var(target_var.clone(), Value::String(ans));
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::ConfirmPrompt {
+                prompt,
+                default_yes,
+                target_var,
+            } => {
+                let p = self.eval_arg_single(prompt)?;
+                let ok = crate::builders::interactive::confirm_prompt(
+                    &p,
+                    *default_yes,
+                    self.input_override.as_ref(),
+                )?;
+                self.set_var(target_var.clone(), Value::Bool(ok));
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::ChoosePrompt {
+                options,
+                prompt,
+                target_var,
+            } => {
+                let opts = match self.eval_expr(options)? {
+                    Value::List(items) => items,
+                    other => vec![other],
+                };
+                let p = match prompt {
+                    Some(e) => Some(self.eval_arg_single(e)?),
+                    None => None,
+                };
+                let picked = crate::builders::interactive::choose_prompt(
+                    &opts,
+                    p.as_deref(),
+                    self.input_override.as_ref(),
+                )?;
+                self.set_var(target_var.clone(), picked);
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::WithSpinner { message, pipeline } => {
+                let msg = self.eval_arg_single(message)?;
+                let code = crate::builders::interactive::run_with_spinner(&msg, || {
+                    self.execute_pipeline(pipeline, false, None)
+                })?;
+                self.last_exit_code = code;
+                Ok(ControlFlowSignal::None)
+            }
 
             Statement::CommandChain(chain) => {
                 let code = self.execute_command_chain(chain)?;

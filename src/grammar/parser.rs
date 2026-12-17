@@ -239,6 +239,10 @@ impl Parser {
             "try" => self.parse_try_statement(),
             "define" | "function" => self.parse_define_function(),
             "on" if self.is_signal_trap_start() => self.parse_on_signal(),
+            "ask" => self.parse_ask_statement(),
+            "confirm" => self.parse_confirm_statement(),
+            "choose" => self.parse_choose_statement(),
+            "with" if self.peek_n_word_ci(1, "spinner") => self.parse_spinner_statement(),
             "return" => {
                 self.advance();
                 if self.is_stmt_end() {
@@ -495,6 +499,12 @@ impl Parser {
         };
         self.expect_word_ci("in")?;
         let iterable = self.parse_expr()?;
+        let mut progress_label = None;
+        if self.consume_word_ci("with") {
+            let _ = self.consume_word_ci("progress");
+            let _ = self.consume_word_ci("bar");
+            progress_label = Some(self.parse_expr()?);
+        }
         let _ = self.consume_word_ci("do");
         let body = self.parse_block_until(&["end"])?;
         self.expect_word_ci("end")?;
@@ -503,8 +513,93 @@ impl Parser {
             key_var,
             item_var,
             iterable,
+            progress_label,
             body,
         })
+    }
+
+    fn parse_ask_statement(&mut self) -> Result<Statement> {
+        self.advance(); // ask
+        let secret = self.consume_word_ci("secret") || self.consume_word_ci("password");
+        let prompt = self.parse_expr()?;
+        let default = if self.consume_word_ci("default") {
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
+        if self.consume_word_ci("saving") {
+            let _ = self.consume_word_ci("to");
+        } else {
+            let _ = self.consume_word_ci("into");
+            let _ = self.consume_word_ci("to");
+        }
+        let target_var = self.expect_ident()?;
+        Ok(Statement::AskPrompt {
+            prompt,
+            default,
+            secret,
+            target_var,
+        })
+    }
+
+    fn parse_confirm_statement(&mut self) -> Result<Statement> {
+        self.advance(); // confirm
+        let prompt = self.parse_expr()?;
+        let mut default_yes = true;
+        if self.consume_word_ci("default") {
+            if self.consume_word_ci("no") || self.consume_word_ci("false") {
+                default_yes = false;
+            } else {
+                let _ = self.consume_word_ci("yes") || self.consume_word_ci("true");
+                default_yes = true;
+            }
+        }
+        if self.consume_word_ci("saving") {
+            let _ = self.consume_word_ci("to");
+        } else {
+            let _ = self.consume_word_ci("into");
+            let _ = self.consume_word_ci("to");
+        }
+        let target_var = self.expect_ident()?;
+        Ok(Statement::ConfirmPrompt {
+            prompt,
+            default_yes,
+            target_var,
+        })
+    }
+
+    fn parse_choose_statement(&mut self) -> Result<Statement> {
+        self.advance(); // choose
+        let _ = self.consume_word_ci("one");
+        let _ = self.consume_word_ci("from");
+        let options = self.parse_expr()?;
+        let prompt = if self.consume_word_ci("with") {
+            let _ = self.consume_word_ci("prompt");
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
+        if self.consume_word_ci("saving") {
+            let _ = self.consume_word_ci("to");
+        } else {
+            let _ = self.consume_word_ci("into");
+            let _ = self.consume_word_ci("to");
+        }
+        let target_var = self.expect_ident()?;
+        Ok(Statement::ChoosePrompt {
+            options,
+            prompt,
+            target_var,
+        })
+    }
+
+    fn parse_spinner_statement(&mut self) -> Result<Statement> {
+        self.advance(); // with
+        self.advance(); // spinner
+        let message = self.parse_expr()?;
+        let _ = self.consume_word_ci("run");
+        let pipeline = self.parse_pipeline()?;
+        Ok(Statement::WithSpinner { message, pipeline })
     }
 
     fn parse_while_statement(&mut self) -> Result<Statement> {

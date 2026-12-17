@@ -1352,6 +1352,59 @@ const REGISTRY: &[CommandSpec] = &[
         params: &[],
         next_tokens: &["length"],
     },
+    // --- v4 Interactive CLI Prompts, Spinners & Progress Bars ---
+    CommandSpec {
+        verb: "ask",
+        category: CommandCategory::Core,
+        syntax: "ask \"<prompt>\" default \"<val>\" saving to <var>",
+        description: "Prompts the user for input and stores the answer in a variable.",
+        params: &[
+            ParamSpec { name: "prompt", param_type: ParamType::String, optional: false, keyword_prefix: None },
+            ParamSpec { name: "var", param_type: ParamType::VarName, optional: false, keyword_prefix: Some("saving to") },
+        ],
+        next_tokens: &["default", "saving to"],
+    },
+    CommandSpec {
+        verb: "ask secret",
+        category: CommandCategory::Core,
+        syntax: "ask secret \"<prompt>\" saving to <var>",
+        description: "Prompts for masked secret/password input without echoing plaintext.",
+        params: &[
+            ParamSpec { name: "prompt", param_type: ParamType::String, optional: false, keyword_prefix: None },
+            ParamSpec { name: "var", param_type: ParamType::VarName, optional: false, keyword_prefix: Some("saving to") },
+        ],
+        next_tokens: &["saving to"],
+    },
+    CommandSpec {
+        verb: "confirm",
+        category: CommandCategory::Core,
+        syntax: "confirm \"<prompt>\" default yes saving to <var>",
+        description: "Prompts for yes/no confirmation returning a boolean true/false.",
+        params: &[
+            ParamSpec { name: "prompt", param_type: ParamType::String, optional: false, keyword_prefix: None },
+            ParamSpec { name: "var", param_type: ParamType::VarName, optional: false, keyword_prefix: Some("saving to") },
+        ],
+        next_tokens: &["default yes", "default no", "saving to"],
+    },
+    CommandSpec {
+        verb: "choose one from",
+        category: CommandCategory::Core,
+        syntax: "choose one from [\"a\", \"b\"] with prompt \"Pick\" saving to <var>",
+        description: "Displays an interactive arrow-key selector (or numbered menu fallback).",
+        params: &[
+            ParamSpec { name: "options", param_type: ParamType::Expression, optional: false, keyword_prefix: None },
+            ParamSpec { name: "var", param_type: ParamType::VarName, optional: false, keyword_prefix: Some("saving to") },
+        ],
+        next_tokens: &["with prompt", "saving to"],
+    },
+    CommandSpec {
+        verb: "with spinner",
+        category: CommandCategory::Core,
+        syntax: "with spinner \"<message>\" run <command>",
+        description: "Runs a command while displaying a live animated terminal spinner.",
+        params: &[ParamSpec { name: "message", param_type: ParamType::String, optional: false, keyword_prefix: None }],
+        next_tokens: &["run"],
+    },
 ];
 
 pub fn global_registry() -> &'static [CommandSpec] {

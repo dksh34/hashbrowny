@@ -145,6 +145,14 @@ pub fn describe_statement(stmt: &Statement) -> String {
         Statement::Exit(_) => "exit <code?>".to_string(),
         Statement::Break => "break".to_string(),
         Statement::Continue => "continue".to_string(),
+        Statement::AskPrompt { target_var, .. } => format!("ask ... saving to {}", target_var),
+        Statement::ConfirmPrompt { target_var, .. } => {
+            format!("confirm ... saving to {}", target_var)
+        }
+        Statement::ChoosePrompt { target_var, .. } => {
+            format!("choose ... saving to {}", target_var)
+        }
+        Statement::WithSpinner { .. } => "with spinner ... run ...".to_string(),
         Statement::CommandChain(chain) => describe_chain(chain),
     }
 }
