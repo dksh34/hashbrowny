@@ -1,0 +1,30 @@
+# Hashbrowny (hsb) — Complete v4 Language Tour
+# Run with: `hsb examples/tour.hsb`
+
+set edition to "v4 Definitive Edition"
+show "=== Hashbrowny ({edition}) ==="
+
+# 1. Structured OS Telemetry Pipelines
+show "Host hardware & OS telemetry:"
+get system info then select os, arch, cpu_cores then as table
+
+# 2. Pure-Rust Cryptography & Secret Generation
+set fingerprint to hash text "hashbrowny-v4" with sha256
+set ephemeral_token to generate secret length 16
+show "SHA-256('hashbrowny-v4') = {fingerprint}"
+show "Generated 16-char token = {ephemeral_token}"
+
+# 3. Pure-English Discovery
+how do i "spreadsheet"
+
+# 4. Progress Bar Iteration
+set modules to ["grammar", "engine", "playground", "wasm"]
+for each mod_name in modules with progress bar "Inspecting modules" do
+    set last_module to mod_name
+end
+
+# 5. Native Pure-English Assertions
+assert edition equals "v4 Definitive Edition"
+assert last_module equals "wasm"
+assert file "Cargo.toml" exists
+show "Tour completed cleanly with all assertions passing!"

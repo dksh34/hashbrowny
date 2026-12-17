@@ -1,27 +1,17 @@
 # Hashbrowny (`hsb`)
 
-**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in shell compilation, sandboxed WebAssembly plugins, standalone binary bundling, and a built-in IDE studio & Language Server.
+**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in transpilation & reverse Bash/PowerShell import, sandboxed WebAssembly plugins, standalone binary bundling, interactive prompts/spinners/progress bars, native testing, and a built-in web playground & Language Server.
 
-## Highlights (v1 + v2 + v3 Pure-English Platform)
+## Highlights (v1 + v2 + v3 + v4 Definitive Edition)
 
-- **100% Pure-English Terminal Dictionary**: Every everyday Linux, Windows, and macOS utility without cryptic flags or symbol soup:
-  - **Files & Metadata**: `show details for "<path>"`, `compare files "<a>" and "<b>"`, `change permissions of "<p>" to "executable"`, `change owner of "<p>" to "<user>"`, `find files named "*.rs" in "src"`, `show folder size of "src"`.
-  - **Text Streams**: `remove duplicate lines`, `reverse lines`, `number lines`, `convert to uppercase`, `convert to lowercase`, `split by "," taking column 2`, `join lines with "-"`.
-  - **Networking & Identity**: `check connection to "<host>" count 2`, `trace route to "<host>"`, `lookup domain "<domain>"`, `show network interfaces`, `test port 443 on "<host>"`, `show current user`, `show system uptime`, `show kernel version`, `set hostname to "<name>"`.
-  - **Built-in Discovery**: `how do i "compare files"` searches registered pure-English syntax with synonym expansion.
-- **Pure-English Spreadsheets, Aggregations & SQLite (`sqlite3`)**:
-  - `read spreadsheet "<file.csv>"`, `save as spreadsheet "<file.csv>"`, `read json lines "<file.jsonl>"`, `save as json lines "<file.jsonl>"`.
-  - `group by <field>` and `calculate sum|average|minimum|maximum|count of <field> [grouped by <field>]`.
-  - Zero-SQL database CRUD: `create table`, `insert row`, `get rows from database ... table ... then where ... then sort by ... then select ...`, `update rows`, `delete rows`.
-- **Pure-English Git, Containers, Remote Servers & Watcher**:
-  - Git: `show repository status`, `save all changes with message "<msg>"`, `upload changes`, `download latest changes`, `create branch "<name>"`, `switch to branch "<name>"`, `show commit history last 10`.
-  - Containers (`docker` / `podman`): `list running containers`, `list all containers`, `start container`, `stop container`, `show logs for container`, `list container images`.
-  - Remote SSH & Fleet: `on remote server "user@host" run "<cmd>"`, `on all servers in [...] run "<cmd>"`, `send "<local>" to remote server ...`, `fetch "<remote>" from remote server ...`.
-  - Live Folder Watcher: `watch folder "<dir>" matching "*.rs" and whenever files change run "<cmd>"`.
-- **Hardened AEAD Vault, Crypto & Single-Binary Bundler**:
-  - `ChaCha20-Poly1305` authenticated `vault.db` encryption (`save secret`, `read secret`, `delete secret`), `hash file`/`hash text` SHA-256, `generate secret length 32`, and `hsb bundle app.hsb -o my_tool` to compile scripts + modules + `.wasm` plugins into one self-contained executable.
-- **Zero-Lock-In Transpiler, WebAssembly Plugins, Studio CLI & LSP**:
-  - `hsb compile` / `--to-bash` / `--to-ps1` / `--to-zsh`, `wasmi` plugin runtime, `hsb lsp` Language Server, `hsb --studio` (`Ctrl+P`), `hsb --dry-run`, `hsb --trace`, and `hsb debug`.
+- **100% Pure-English Terminal Dictionary**: Files & metadata (`show details`, `compare files`, `change permissions`, `find files named`, `show folder size`), text streams (`remove duplicate lines`, `reverse lines`, `number lines`, `convert to uppercase/lowercase`, `split by ... taking column`, `join lines with`), networking (`check connection`, `trace route`, `lookup domain`, `show network interfaces`, `test port`), identity/power, and `how do i "<query>"` synonym discovery.
+- **Reverse Shell Translator & Importer (`hsb translate` / `hsb import`)**: Deterministically converts existing Bash, Zsh, and PowerShell scripts/pipelines into pure-English `.hsb` code.
+- **Interactive CLI UI Primitives**: `ask "<prompt>" saving to <var>`, `ask secret "<prompt>" saving to <var>`, `confirm "<prompt>" saving to <var>`, `choose one from <list> saving to <var>`, `with spinner "<msg>" run <cmd>`, and `for each ... with progress bar "<label>" do ... end`.
+- **Native Pure-English Test Runner (`hsb test`)**: Run isolated `test "<name>" do ... end` suites with `assert <expr> equals <expr>`, `assert file "<p>" exists`, and `assert output of running "<cmd>" contains "<txt>"`.
+- **Local Web Playground (`hsb playground`) & Browser `wasm32` Bindings**: Pure-Rust HTTP server serving an interactive single-page studio (`/`, `/api/run`, `/api/compile`, `/api/translate`, `/api/registry`), plus `wasm32`-ready parser/transpiler exports (`src/wasm_api.rs`).
+- **Pure-English Spreadsheets, Aggregations & SQLite (`sqlite3`)**: RFC-4180 CSV/JSONL, `group by`, `calculate sum|average|minimum|maximum|count`, and zero-SQL CRUD (`create table`, `insert row`, `get rows from database`, `update rows`, `delete rows`).
+- **Pure-English Git, Containers, Remote Servers & Watcher**: Git workflows, `docker`/`podman` containers, single & concurrent SSH fleet execution + SCP, and live `watch folder` automation.
+- **Hardened AEAD Vault, Crypto & Single-Binary Bundler**: `ChaCha20-Poly1305` `vault.db`, SHA-256 hashing, `hsb compile`/`--to-bash`/`--to-ps1`/`--to-zsh`, `wasmi` WASM plugins, `hsb bundle`, `hsb lsp`, `hsb --studio`, `hsb --dry-run`, `hsb --trace`, and `hsb debug`.
 
 ## Quick Web Installers
 
