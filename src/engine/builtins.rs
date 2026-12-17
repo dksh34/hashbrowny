@@ -81,6 +81,19 @@ pub enum PreparedBuiltin {
     Wait {
         duration: Duration,
     },
+    /// v3 Pure-English Stream Transforms:
+    ReverseLines,
+    NumberLines,
+    ConvertCase {
+        uppercase: bool,
+    },
+    SplitColumn {
+        delimiter: String,
+        column: usize,
+    },
+    JoinLines {
+        separator: String,
+    },
 }
 
 impl PreparedBuiltin {
@@ -600,6 +613,98 @@ impl PreparedBuiltin {
                     thread::sleep(step);
                     elapsed += step;
                 }
+                0
+            }
+
+            PreparedBuiltin::ReverseLines => {
+                let reader = BufReader::new(stdin);
+                let lines: Vec<String> = reader.lines().map_while(Result::ok).collect();
+                for line in lines.into_iter().rev() {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return 130;
+                    }
+                    if let Err(e) = writeln!(stdout, "{}", line) {
+                        if e.kind() == io::ErrorKind::BrokenPipe {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                }
+                let _ = stdout.flush();
+                0
+            }
+
+            PreparedBuiltin::NumberLines => {
+                let reader = BufReader::new(stdin);
+                for (idx, line) in reader.lines().map_while(Result::ok).enumerate() {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return 130;
+                    }
+                    if let Err(e) = writeln!(stdout, "{:>6}\t{}", idx + 1, line) {
+                        if e.kind() == io::ErrorKind::BrokenPipe {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                }
+                let _ = stdout.flush();
+                0
+            }
+
+            PreparedBuiltin::ConvertCase { uppercase } => {
+                let reader = BufReader::new(stdin);
+                for line in reader.lines().map_while(Result::ok) {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return 130;
+                    }
+                    let converted = if uppercase {
+                        line.to_uppercase()
+                    } else {
+                        line.to_lowercase()
+                    };
+                    if let Err(e) = writeln!(stdout, "{}", converted) {
+                        if e.kind() == io::ErrorKind::BrokenPipe {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                }
+                let _ = stdout.flush();
+                0
+            }
+
+            PreparedBuiltin::SplitColumn { delimiter, column } => {
+                let reader = BufReader::new(stdin);
+                let col_idx = column.saturating_sub(1);
+                for line in reader.lines().map_while(Result::ok) {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return 130;
+                    }
+                    let field = if delimiter.is_empty() {
+                        line.split_whitespace().nth(col_idx).unwrap_or("")
+                    } else {
+                        line.split(&delimiter).nth(col_idx).unwrap_or("")
+                    };
+                    if let Err(e) = writeln!(stdout, "{}", field) {
+                        if e.kind() == io::ErrorKind::BrokenPipe {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                }
+                let _ = stdout.flush();
+                0
+            }
+
+            PreparedBuiltin::JoinLines { separator } => {
+                let reader = BufReader::new(stdin);
+                let lines: Vec<String> = reader.lines().map_while(Result::ok).collect();
+                if let Err(e) = writeln!(stdout, "{}", lines.join(&separator)) {
+                    if e.kind() != io::ErrorKind::BrokenPipe {
+                        return 1;
+                    }
+                }
+                let _ = stdout.flush();
                 0
             }
         }

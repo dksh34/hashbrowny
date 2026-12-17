@@ -1,5 +1,6 @@
 //! Universal Cross-OS Command Builders & Legacy Shims (`src/builders/mod.rs`)
 
+pub mod all_commands;
 pub mod archive;
 pub mod clipboard;
 pub mod desktop;
