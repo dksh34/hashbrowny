@@ -1,6 +1,25 @@
 //! Abstract Syntax Tree (`src/grammar/ast.rs`) for Hashbrowny (`.hsb`)
 
-pub use crate::builders::data::AggFunc;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggFunc {
+    Sum,
+    Average,
+    Minimum,
+    Maximum,
+    Count,
+}
+
+impl AggFunc {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AggFunc::Sum => "sum",
+            AggFunc::Average => "average",
+            AggFunc::Minimum => "minimum",
+            AggFunc::Maximum => "maximum",
+            AggFunc::Count => "count",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {

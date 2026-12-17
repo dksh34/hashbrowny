@@ -7,6 +7,7 @@
 //!   identifier validation and parameterized literal escaping.
 
 use crate::engine::value::{parse_records_from_json_str, StreamRecord, Value};
+pub use crate::grammar::ast::AggFunc;
 use crate::grammar::ast::CompareOp;
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,27 +15,6 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AggFunc {
-    Sum,
-    Average,
-    Minimum,
-    Maximum,
-    Count,
-}
-
-impl AggFunc {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AggFunc::Sum => "sum",
-            AggFunc::Average => "average",
-            AggFunc::Minimum => "minimum",
-            AggFunc::Maximum => "maximum",
-            AggFunc::Count => "count",
-        }
-    }
-}
 
 // ============================================================================
 // 1. RFC-4180 CSV & JSONL Spreadsheets

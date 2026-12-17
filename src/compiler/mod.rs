@@ -3,6 +3,7 @@
 //! Deterministically lowers Hashbrowny's structured English AST ([`Program`]) into
 //! clean, readable, dependency-free POSIX Bash, Zsh, or PowerShell scripts.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod bundler;
 
 use crate::grammar::ast::*;
