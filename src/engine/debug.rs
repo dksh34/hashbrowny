@@ -275,6 +275,35 @@ pub fn is_mutating_command(kind: &CommandKind) -> bool {
             | CommandKind::BookmarkFolder { .. }
             | CommandKind::JumpToBookmark { .. }
             | CommandKind::SaveNote { .. }
+            | CommandKind::DockerInstallAndLaunch { .. }
+            | CommandKind::DockerRunImage { .. }
+            | CommandKind::ContainerizeProject { .. }
+            | CommandKind::DockerBuildImage { .. }
+            | CommandKind::DockerPullImage { .. }
+            | CommandKind::DockerPushImage { .. }
+            | CommandKind::DockerRestartContainer { .. }
+            | CommandKind::DockerRemoveContainer { .. }
+            | CommandKind::DockerRemoveImage { .. }
+            | CommandKind::DockerPrune
+            | CommandKind::DockerExec { .. }
+            | CommandKind::ComposeStart { .. }
+            | CommandKind::ComposeStop { .. }
+            | CommandKind::ComposeRestart { .. }
+            | CommandKind::ComposeScale { .. }
+            | CommandKind::ComposeGenerate { .. }
+            | CommandKind::K8sDeployManifest { .. }
+            | CommandKind::K8sScaleDeployment { .. }
+            | CommandKind::K8sPortForward { .. }
+            | CommandKind::K8sSwitchContext { .. }
+            | CommandKind::DeployProjectToServer { .. }
+            | CommandKind::GenerateGithubWorkflow { .. }
+            | CommandKind::FlushDnsCache
+            | CommandKind::CreateEmptyFile { .. }
+            | CommandKind::CreateTempFile
+            | CommandKind::CreateTempFolder
+            | CommandKind::TakeScreenshot { .. }
+            | CommandKind::LockScreen
+            | CommandKind::ConvertMedia { .. }
             | CommandKind::External { .. }
     )
 }

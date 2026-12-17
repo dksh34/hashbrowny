@@ -877,6 +877,196 @@ pub enum CommandKind {
     SearchNotes {
         query: Expr,
     },
+    /// v6 Docker, Podman & Compose Autopilot:
+    /// `install "<image>" with docker and launch [on port <N>] [named "<name>"] [in background]`
+    DockerInstallAndLaunch {
+        image: Expr,
+        port: Option<Expr>,
+        name: Option<Expr>,
+        detached: bool,
+    },
+    /// `run image "<image>" [on port <host>[:<container>]] [named "<name>"] [with volume "..."] [with env "..."] [in background]`
+    DockerRunImage {
+        image: Expr,
+        port_mapping: Option<Expr>,
+        name: Option<Expr>,
+        volumes: Vec<Expr>,
+        envs: Vec<Expr>,
+        detached: bool,
+    },
+    /// `containerize project [on port <N>] [named "<image_tag>"]`
+    ContainerizeProject {
+        port: Option<Expr>,
+        tag: Option<Expr>,
+    },
+    /// `build image "<tag>" [from "<dir>"]`
+    DockerBuildImage {
+        tag: Expr,
+        dir: Option<Expr>,
+    },
+    /// `pull image "<image>"`
+    DockerPullImage {
+        image: Expr,
+    },
+    /// `push image "<image>"`
+    DockerPushImage {
+        image: Expr,
+    },
+    /// `restart container "<name>"`
+    DockerRestartContainer {
+        name: Expr,
+    },
+    /// `remove container "<name>" [force]`
+    DockerRemoveContainer {
+        name: Expr,
+        force: bool,
+    },
+    /// `remove image "<image>"`
+    DockerRemoveImage {
+        image: Expr,
+    },
+    /// `prune unused containers and images`
+    DockerPrune,
+    /// `execute "<cmd>" inside container "<name>"`
+    DockerExec {
+        command: Expr,
+        container: Expr,
+    },
+    /// `show container stats`
+    ShowContainerStats,
+    /// `start stack [from "<file>"]`
+    ComposeStart {
+        file: Option<Expr>,
+    },
+    /// `stop stack [from "<file>"]`
+    ComposeStop {
+        file: Option<Expr>,
+    },
+    /// `restart stack [from "<file>"]`
+    ComposeRestart {
+        file: Option<Expr>,
+    },
+    /// `show stack logs [for "<service>"] [last <N> lines]`
+    ComposeLogs {
+        service: Option<Expr>,
+        tail: Option<Expr>,
+    },
+    /// `scale service "<service>" to <N> instances`
+    ComposeScale {
+        service: Expr,
+        replicas: Expr,
+    },
+    /// `generate stack file for <service_list> [saving to "<file>"]`
+    ComposeGenerate {
+        services: Expr,
+        output_file: Option<Expr>,
+    },
+    /// v6 Kubernetes, Healthchecks & Deployment Pipelines:
+    /// `list cluster pods [in namespace "<ns>"]`
+    K8sListPods {
+        namespace: Option<Expr>,
+    },
+    /// `list cluster services [in namespace "<ns>"]`
+    K8sListServices {
+        namespace: Option<Expr>,
+    },
+    /// `deploy manifest "<file.yaml>" [in namespace "<ns>"]`
+    K8sDeployManifest {
+        file: Expr,
+        namespace: Option<Expr>,
+    },
+    /// `scale deployment "<name>" to <N> replicas [in namespace "<ns>"]`
+    K8sScaleDeployment {
+        name: Expr,
+        replicas: Expr,
+        namespace: Option<Expr>,
+    },
+    /// `show logs for pod "<name>" [in namespace "<ns>"] [last <N> lines]`
+    K8sPodLogs {
+        name: Expr,
+        namespace: Option<Expr>,
+        tail: Option<Expr>,
+    },
+    /// `forward port <local> to pod "<name>" port <remote> [in namespace "<ns>"]`
+    K8sPortForward {
+        local_port: Expr,
+        pod: Expr,
+        remote_port: Expr,
+        namespace: Option<Expr>,
+    },
+    /// `switch cluster context to "<ctx>"`
+    K8sSwitchContext {
+        context: Expr,
+    },
+    /// `show current cluster context`
+    K8sCurrentContext,
+    /// `wait until url "<url>" responds [with status <N>] [timeout <N> seconds]`
+    WaitUntilUrl {
+        url: Expr,
+        expected_status: Option<Expr>,
+        timeout_secs: Option<Expr>,
+    },
+    /// `deploy project to server "<user@host>" [on port <N>] [named "<app_name>"]`
+    DeployProjectToServer {
+        server: Expr,
+        port: Option<Expr>,
+        app_name: Option<Expr>,
+    },
+    /// `generate github workflow for "<stack>"`
+    GenerateGithubWorkflow {
+        stack: Expr,
+    },
+    /// v6 Universal Omni-Terminal Encyclopedia:
+    ShowBlockDevices,
+    ShowUsbDevices,
+    ShowPciDevices,
+    ShowKernelLogs,
+    ShowLoadedModules,
+    ShowBatteryStatus,
+    ShowRoutingTable,
+    ShowArpTable,
+    ShowActiveConnections,
+    FlushDnsCache,
+    ShowWifiPassword {
+        ssid: Expr,
+    },
+    CreateEmptyFile {
+        path: Expr,
+    },
+    CreateTempFile,
+    CreateTempFolder,
+    ResolveFullPath {
+        path: Expr,
+    },
+    ShowFileType {
+        path: Expr,
+    },
+    ShowOpenFiles {
+        pid: Option<Expr>,
+    },
+    ShowEnvironmentVariables,
+    FindCommand {
+        name: Expr,
+    },
+    ShowInstalledApps,
+    ShowCalendar,
+    ShowDateTime,
+    TakeScreenshot {
+        path: Expr,
+    },
+    LockScreen,
+    /// v6 Pure-Rust QR Generator, Weather & Media Extras:
+    GenerateQrCode {
+        text: Expr,
+        save_path: Option<Expr>,
+    },
+    ShowWeather {
+        city: Expr,
+    },
+    ConvertMedia {
+        src: Expr,
+        dest: Expr,
+    },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,

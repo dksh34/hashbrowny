@@ -1385,6 +1385,305 @@ fn compile_command_kind(kind: &CommandKind, target: TargetShell) -> String {
         CommandKind::SearchNotes { query } => {
             format!("hsb -c \"search notes for {}\"", compile_expr(query, target))
         }
+        // v6 Docker, Podman & Compose Autopilot
+        CommandKind::DockerInstallAndLaunch {
+            image,
+            port,
+            name,
+            detached,
+        } => {
+            let img = compile_expr(image, target);
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            let d_flag = if *detached { " -d" } else { "" };
+            let n_flag = name
+                .as_ref()
+                .map(|n| format!(" --name {}", compile_expr(n, target)))
+                .unwrap_or_default();
+            format!("docker pull {} && docker run{} -p {}:{}{} {}", img, d_flag, p, p, n_flag, img)
+        }
+        CommandKind::DockerRunImage {
+            image,
+            port_mapping,
+            name,
+            detached,
+            ..
+        } => {
+            let img = compile_expr(image, target);
+            let d_flag = if *detached { " -d" } else { "" };
+            let p_flag = port_mapping
+                .as_ref()
+                .map(|p| format!(" -p {}", compile_expr(p, target)))
+                .unwrap_or_default();
+            let n_flag = name
+                .as_ref()
+                .map(|n| format!(" --name {}", compile_expr(n, target)))
+                .unwrap_or_default();
+            format!("docker run{}{}{} {}", d_flag, p_flag, n_flag, img)
+        }
+        CommandKind::ContainerizeProject { port, tag } => {
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            let t = tag
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "app:latest".to_string());
+            format!("docker build -t {} . && docker run -d -p {}:{} {}", t, p, p, t)
+        }
+        CommandKind::DockerBuildImage { tag, dir } => {
+            let t = compile_expr(tag, target);
+            let d = dir
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| ".".to_string());
+            format!("docker build -t {} {}", t, d)
+        }
+        CommandKind::DockerPullImage { image } => {
+            format!("docker pull {}", compile_expr(image, target))
+        }
+        CommandKind::DockerPushImage { image } => {
+            format!("docker push {}", compile_expr(image, target))
+        }
+        CommandKind::DockerRestartContainer { name } => {
+            format!("docker restart {}", compile_expr(name, target))
+        }
+        CommandKind::DockerRemoveContainer { name, force } => {
+            let f = if *force { "-f " } else { "" };
+            format!("docker rm {}{}", f, compile_expr(name, target))
+        }
+        CommandKind::DockerRemoveImage { image } => {
+            format!("docker rmi {}", compile_expr(image, target))
+        }
+        CommandKind::DockerPrune => "docker system prune -af".to_string(),
+        CommandKind::DockerExec { command, container } => {
+            format!(
+                "docker exec {} sh -c {}",
+                compile_expr(container, target),
+                compile_expr(command, target)
+            )
+        }
+        CommandKind::ShowContainerStats => "docker stats --no-stream".to_string(),
+        CommandKind::ComposeStart { file } => match file {
+            Some(f) => format!("docker compose -f {} up -d", compile_expr(f, target)),
+            None => "docker compose up -d".to_string(),
+        },
+        CommandKind::ComposeStop { file } => match file {
+            Some(f) => format!("docker compose -f {} down", compile_expr(f, target)),
+            None => "docker compose down".to_string(),
+        },
+        CommandKind::ComposeRestart { file } => match file {
+            Some(f) => format!("docker compose -f {} restart", compile_expr(f, target)),
+            None => "docker compose restart".to_string(),
+        },
+        CommandKind::ComposeLogs { service, tail } => {
+            let t = tail
+                .as_ref()
+                .map(|e| format!(" --tail {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            let s = service
+                .as_ref()
+                .map(|e| format!(" {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            format!("docker compose logs{}{}", t, s)
+        }
+        CommandKind::ComposeScale { service, replicas } => {
+            format!(
+                "docker compose up -d --scale {}={}",
+                compile_expr(service, target).trim_matches('"'),
+                compile_expr(replicas, target)
+            )
+        }
+        CommandKind::ComposeGenerate { services, output_file } => {
+            let f = output_file
+                .as_ref()
+                .map(|e| format!(" saving to {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            format!("hsb -c \"generate stack file for {}{}\"", compile_expr(services, target), f)
+        }
+        // v6 Kubernetes, Healthchecks & Deploy
+        CommandKind::K8sListPods { namespace } => match namespace {
+            Some(ns) => format!("kubectl get pods -n {}", compile_expr(ns, target)),
+            None => "kubectl get pods".to_string(),
+        },
+        CommandKind::K8sListServices { namespace } => match namespace {
+            Some(ns) => format!("kubectl get services -n {}", compile_expr(ns, target)),
+            None => "kubectl get services".to_string(),
+        },
+        CommandKind::K8sDeployManifest { file, namespace } => match namespace {
+            Some(ns) => format!("kubectl apply -f {} -n {}", compile_expr(file, target), compile_expr(ns, target)),
+            None => format!("kubectl apply -f {}", compile_expr(file, target)),
+        },
+        CommandKind::K8sScaleDeployment {
+            name,
+            replicas,
+            namespace,
+        } => {
+            let ns = namespace
+                .as_ref()
+                .map(|e| format!(" -n {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            format!(
+                "kubectl scale deployment/{} --replicas={}{}",
+                compile_expr(name, target).trim_matches('"'),
+                compile_expr(replicas, target),
+                ns
+            )
+        }
+        CommandKind::K8sPodLogs {
+            name,
+            namespace,
+            tail,
+        } => {
+            let ns = namespace
+                .as_ref()
+                .map(|e| format!(" -n {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            let t = tail
+                .as_ref()
+                .map(|e| format!(" --tail={}", compile_expr(e, target)))
+                .unwrap_or_default();
+            format!("kubectl logs {}{}{}", compile_expr(name, target), ns, t)
+        }
+        CommandKind::K8sPortForward {
+            local_port,
+            pod,
+            remote_port,
+            namespace,
+        } => {
+            let ns = namespace
+                .as_ref()
+                .map(|e| format!(" -n {}", compile_expr(e, target)))
+                .unwrap_or_default();
+            format!(
+                "kubectl port-forward pod/{} {}:{}{}",
+                compile_expr(pod, target).trim_matches('"'),
+                compile_expr(local_port, target),
+                compile_expr(remote_port, target),
+                ns
+            )
+        }
+        CommandKind::K8sSwitchContext { context } => {
+            format!("kubectl config use-context {}", compile_expr(context, target))
+        }
+        CommandKind::K8sCurrentContext => "kubectl config current-context".to_string(),
+        CommandKind::WaitUntilUrl { url, .. } => {
+            let u = compile_expr(url, target);
+            if pwsh {
+                format!("while ($true) {{ try {{ $r = Invoke-WebRequest -UseBasicParsing {}; if ($r.StatusCode -eq 200) {{ break }} }} catch {{}}; Start-Sleep 1 }}", u)
+            } else {
+                format!("until curl -fsS -o /dev/null {}; do sleep 1; done", u)
+            }
+        }
+        CommandKind::DeployProjectToServer { server, port, .. } => {
+            let p = port
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "5000".to_string());
+            format!(
+                "hsb -c \"deploy project to server {} on port {}\"",
+                compile_expr(server, target),
+                p
+            )
+        }
+        CommandKind::GenerateGithubWorkflow { stack } => {
+            format!("hsb -c \"generate github workflow for {}\"", compile_expr(stack, target))
+        }
+        // v6 Omni-Terminal Encyclopedia
+        CommandKind::ShowBlockDevices => {
+            if pwsh { "Get-Disk".to_string() } else { "lsblk".to_string() }
+        }
+        CommandKind::ShowUsbDevices => {
+            if pwsh { "Get-PnpDevice -Class USB".to_string() } else { "lsusb".to_string() }
+        }
+        CommandKind::ShowPciDevices => {
+            if pwsh { "Get-PnpDevice -PresentOnly".to_string() } else { "lspci".to_string() }
+        }
+        CommandKind::ShowKernelLogs => {
+            if pwsh { "Get-WinEvent -LogName System -MaxEvents 30".to_string() } else { "dmesg | tail -n 30".to_string() }
+        }
+        CommandKind::ShowLoadedModules => {
+            if pwsh { "driverquery".to_string() } else { "lsmod".to_string() }
+        }
+        CommandKind::ShowBatteryStatus => {
+            if pwsh { "(Get-CimInstance Win32_Battery).EstimatedChargeRemaining".to_string() } else { "cat /sys/class/power_supply/BAT*/capacity 2>/dev/null || pmset -g batt".to_string() }
+        }
+        CommandKind::ShowRoutingTable => {
+            if pwsh { "Get-NetRoute".to_string() } else { "ip route".to_string() }
+        }
+        CommandKind::ShowArpTable => {
+            if pwsh { "Get-NetNeighbor".to_string() } else { "ip neigh".to_string() }
+        }
+        CommandKind::ShowActiveConnections => {
+            if pwsh { "Get-NetTCPConnection".to_string() } else { "ss -tunap".to_string() }
+        }
+        CommandKind::FlushDnsCache => {
+            if pwsh { "Clear-DnsClientCache".to_string() } else { "resolvectl flush-caches".to_string() }
+        }
+        CommandKind::ShowWifiPassword { ssid } => {
+            format!("hsb -c \"show wifi password for {}\"", compile_expr(ssid, target))
+        }
+        CommandKind::CreateEmptyFile { path } => {
+            let p = compile_expr(path, target);
+            if pwsh { format!("New-Item -ItemType File -Force -Path {}", p) } else { format!("touch {}", p) }
+        }
+        CommandKind::CreateTempFile => {
+            if pwsh { "[System.IO.Path]::GetTempFileName()".to_string() } else { "mktemp".to_string() }
+        }
+        CommandKind::CreateTempFolder => {
+            if pwsh { "New-Item -ItemType Directory -Path ([System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), [System.IO.Path]::GetRandomFileName()))".to_string() } else { "mktemp -d".to_string() }
+        }
+        CommandKind::ResolveFullPath { path } => {
+            let p = compile_expr(path, target);
+            if pwsh { format!("(Resolve-Path {}).Path", p) } else { format!("realpath {}", p) }
+        }
+        CommandKind::ShowFileType { path } => {
+            let p = compile_expr(path, target);
+            if pwsh { format!("Get-Item {}", p) } else { format!("file {}", p) }
+        }
+        CommandKind::ShowOpenFiles { pid } => match pid {
+            Some(p) => format!("lsof -p {}", compile_expr(p, target)),
+            None => "lsof".to_string(),
+        },
+        CommandKind::ShowEnvironmentVariables => {
+            if pwsh { "Get-ChildItem Env:".to_string() } else { "printenv".to_string() }
+        }
+        CommandKind::FindCommand { name } => {
+            let n = compile_expr(name, target);
+            if pwsh { format!("(Get-Command {}).Source", n) } else { format!("which {}", n) }
+        }
+        CommandKind::ShowInstalledApps => {
+            if pwsh { "winget list".to_string() } else { "dpkg -l 2>/dev/null || brew list".to_string() }
+        }
+        CommandKind::ShowCalendar => {
+            if pwsh { "hsb -c \"show calendar\"".to_string() } else { "cal".to_string() }
+        }
+        CommandKind::ShowDateTime => {
+            if pwsh { "Get-Date".to_string() } else { "date".to_string() }
+        }
+        CommandKind::TakeScreenshot { path } => {
+            format!("hsb -c \"take screenshot saving to {}\"", compile_expr(path, target))
+        }
+        CommandKind::LockScreen => {
+            if pwsh { "rundll32.exe user32.dll,LockWorkStation".to_string() } else { "loginctl lock-session".to_string() }
+        }
+        // v6 QR, Weather & Media
+        CommandKind::GenerateQrCode { text, save_path } => {
+            let save = save_path
+                .as_ref()
+                .map(|p| format!(" saving to {}", compile_expr(p, target)))
+                .unwrap_or_default();
+            format!("hsb -c \"generate qr code for {}{}\"", compile_expr(text, target), save)
+        }
+        CommandKind::ShowWeather { city } => {
+            format!("curl -fsSL \"https://wttr.in/{}?format=3\"", compile_expr(city, target).trim_matches('"'))
+        }
+        CommandKind::ConvertMedia { src, dest } => {
+            format!("ffmpeg -y -i {} {}", compile_expr(src, target), compile_expr(dest, target))
+        }
         CommandKind::CallFunction { name, args } => {
             let rendered: Vec<String> = args.iter().map(|a| compile_expr(a, target)).collect();
             if rendered.is_empty() {

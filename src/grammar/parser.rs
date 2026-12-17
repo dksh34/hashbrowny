@@ -1266,6 +1266,15 @@ impl Parser {
             "show" | "say" | "print" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("current")
+                    && self.peek_n_word_ci(1, "cluster")
+                    && self.peek_n_word_ci(2, "context")
+                {
+                    self.advance();
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::K8sCurrentContext);
+                }
                 if self.peek_word_ci("current") && self.peek_n_word_ci(1, "directory") {
                     self.advance();
                     self.advance();
@@ -1358,9 +1367,161 @@ impl Parser {
                 if self.peek_word_ci("logs") {
                     self.advance();
                     let _ = self.consume_word_ci("for");
+                    if self.consume_word_ci("pod") {
+                        let name = self.parse_arg_expr()?;
+                        let mut namespace = None;
+                        let mut tail = None;
+                        loop {
+                            if self.is_command_boundary() {
+                                break;
+                            }
+                            if self.consume_word_ci("in") {
+                                let _ = self.consume_word_ci("namespace");
+                                namespace = Some(self.parse_arg_expr()?);
+                            } else if self.consume_word_ci("namespace") {
+                                namespace = Some(self.parse_arg_expr()?);
+                            } else if self.consume_word_ci("last") {
+                                tail = Some(self.parse_expr()?);
+                                let _ = self.consume_word_ci("lines");
+                            } else {
+                                break;
+                            }
+                        }
+                        return Ok(CommandKind::K8sPodLogs {
+                            name,
+                            namespace,
+                            tail,
+                        });
+                    }
                     let _ = self.consume_word_ci("container");
                     let name = self.parse_arg_expr()?;
                     return Ok(CommandKind::ContainerLogs { name });
+                }
+                if self.peek_word_ci("container") && self.peek_n_word_ci(1, "stats") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowContainerStats);
+                }
+                if self.peek_word_ci("stack") && self.peek_n_word_ci(1, "logs") {
+                    self.advance();
+                    self.advance();
+                    let mut service = None;
+                    let mut tail = None;
+                    loop {
+                        if self.is_command_boundary() {
+                            break;
+                        }
+                        if self.consume_word_ci("for") {
+                            service = Some(self.parse_arg_expr()?);
+                        } else if self.consume_word_ci("last") {
+                            tail = Some(self.parse_expr()?);
+                            let _ = self.consume_word_ci("lines");
+                        } else {
+                            break;
+                        }
+                    }
+                    return Ok(CommandKind::ComposeLogs { service, tail });
+                }
+                if self.peek_word_ci("block") && self.peek_n_word_ci(1, "devices") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowBlockDevices);
+                }
+                if self.peek_word_ci("usb") && self.peek_n_word_ci(1, "devices") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowUsbDevices);
+                }
+                if self.peek_word_ci("pci") && self.peek_n_word_ci(1, "devices") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowPciDevices);
+                }
+                if self.peek_word_ci("kernel") && self.peek_n_word_ci(1, "logs") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowKernelLogs);
+                }
+                if self.peek_word_ci("loaded") && self.peek_n_word_ci(1, "modules") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowLoadedModules);
+                }
+                if self.peek_word_ci("battery") {
+                    self.advance();
+                    let _ = self.consume_word_ci("status");
+                    return Ok(CommandKind::ShowBatteryStatus);
+                }
+                if self.peek_word_ci("routing") && self.peek_n_word_ci(1, "table") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowRoutingTable);
+                }
+                if self.peek_word_ci("arp") && self.peek_n_word_ci(1, "table") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowArpTable);
+                }
+                if self.peek_word_ci("active") && self.peek_n_word_ci(1, "connections") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowActiveConnections);
+                }
+                if self.peek_word_ci("wifi") && self.peek_n_word_ci(1, "password") {
+                    self.advance();
+                    self.advance();
+                    let _ = self.consume_word_ci("for");
+                    let ssid = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ShowWifiPassword { ssid });
+                }
+                if self.peek_word_ci("file") && self.peek_n_word_ci(1, "type") {
+                    self.advance();
+                    self.advance();
+                    let _ = self.consume_word_ci("of");
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ShowFileType { path });
+                }
+                if self.peek_word_ci("open") && self.peek_n_word_ci(1, "files") {
+                    self.advance();
+                    self.advance();
+                    let pid = if !self.is_command_boundary() && self.consume_word_ci("for") {
+                        let _ = self.consume_word_ci("process");
+                        Some(self.parse_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::ShowOpenFiles { pid });
+                }
+                if self.peek_word_ci("environment") && self.peek_n_word_ci(1, "variables") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowEnvironmentVariables);
+                }
+                if self.peek_word_ci("installed") && self.peek_n_word_ci(1, "apps") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowInstalledApps);
+                }
+                if self.consume_word_ci("calendar") {
+                    return Ok(CommandKind::ShowCalendar);
+                }
+                if self.peek_word_ci("date")
+                    && (self.peek_n_word_ci(1, "and") && self.peek_n_word_ci(2, "time")
+                        || matches!(
+                            self.peek_n(1).kind,
+                            TokenKind::Newline | TokenKind::Eof
+                        ))
+                {
+                    self.advance();
+                    if self.consume_word_ci("and") {
+                        let _ = self.consume_word_ci("time");
+                    }
+                    return Ok(CommandKind::ShowDateTime);
+                }
+                if self.consume_word_ci("weather") {
+                    let _ = self.consume_word_ci("for");
+                    let city = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ShowWeather { city });
                 }
                 let mut values = Vec::new();
                 if !self.is_command_boundary() {
@@ -1424,6 +1585,10 @@ impl Parser {
                         return Ok(CommandKind::FindFilesNamed { pattern, directory });
                     }
                     return self.parse_list_files_tail();
+                }
+                if self.consume_word_ci("command") {
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::FindCommand { name });
                 }
                 self.pos = saved;
                 self.parse_external_fallback()
@@ -1584,6 +1749,10 @@ impl Parser {
                         }
                     }
                     return Ok(CommandKind::SortLines { reverse, unique });
+                }
+                if self.consume_word_ci("command") {
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::FindCommand { name });
                 }
                 self.pos = saved;
                 self.parse_external_fallback()
@@ -1795,6 +1964,32 @@ impl Parser {
                     self.advance();
                     return Ok(CommandKind::ListContainerImages);
                 }
+                if self.peek_word_ci("cluster") && self.peek_n_word_ci(1, "pods") {
+                    self.advance();
+                    self.advance();
+                    let namespace = if !self.is_command_boundary()
+                        && (self.consume_word_ci("in") || self.peek_word_ci("namespace"))
+                    {
+                        let _ = self.consume_word_ci("namespace");
+                        Some(self.parse_arg_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::K8sListPods { namespace });
+                }
+                if self.peek_word_ci("cluster") && self.peek_n_word_ci(1, "services") {
+                    self.advance();
+                    self.advance();
+                    let namespace = if !self.is_command_boundary()
+                        && (self.consume_word_ci("in") || self.peek_word_ci("namespace"))
+                    {
+                        let _ = self.consume_word_ci("namespace");
+                        Some(self.parse_arg_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::K8sListServices { namespace });
+                }
                 let _ = self.consume_word_ci("files");
                 self.parse_list_files_tail()
             }
@@ -1862,6 +2057,20 @@ impl Parser {
                     let path = self.parse_arg_expr()?;
                     return Ok(CommandKind::MakeDirectory { path });
                 }
+                if word == "create" && self.peek_word_ci("empty") && self.peek_n_word_ci(1, "file")
+                {
+                    self.advance();
+                    self.advance();
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::CreateEmptyFile { path });
+                }
+                if word == "create" && self.consume_word_ci("temporary") {
+                    if self.consume_word_ci("folder") || self.consume_word_ci("directory") {
+                        return Ok(CommandKind::CreateTempFolder);
+                    }
+                    let _ = self.consume_word_ci("file");
+                    return Ok(CommandKind::CreateTempFile);
+                }
                 if self.consume_word_ci("file") {
                     let path = self.parse_arg_expr()?;
                     return Ok(CommandKind::CreateFile { path });
@@ -1925,6 +2134,10 @@ impl Parser {
                     }
                 }
                 // `make` with Makefile target -> run external `/usr/bin/make`!
+                if self.consume_word_ci("command") {
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::FindCommand { name });
+                }
                 self.pos = saved;
                 self.parse_external_fallback()
             }
@@ -2015,9 +2228,10 @@ impl Parser {
                 let path = self.parse_arg_expr()?;
                 Ok(CommandKind::TrashPath { path })
             }
-            "empty" if self.peek_n_word_ci(1, "trash") => {
+            "empty" if self.peek_n_word_ci(1, "trash") || self.peek_n_word_ci(1, "recycle") => {
                 self.advance();
                 self.advance();
+                let _ = self.consume_word_ci("bin");
                 Ok(CommandKind::EmptyTrash)
             }
 
@@ -2093,6 +2307,15 @@ impl Parser {
                         action: ModuleAction::Remove,
                         target,
                     });
+                }
+                if self.consume_word_ci("container") {
+                    let name = self.parse_arg_expr()?;
+                    let force = self.consume_word_ci("force") || self.consume_word_ci("forcefully");
+                    return Ok(CommandKind::DockerRemoveContainer { name, force });
+                }
+                if self.consume_word_ci("image") {
+                    let image = self.parse_arg_expr()?;
+                    return Ok(CommandKind::DockerRemoveImage { image });
                 }
                 let mut recursive = false;
                 if self.consume_word_ci("directory") || self.consume_word_ci("folder") {
@@ -2379,9 +2602,38 @@ impl Parser {
                 Ok(CommandKind::MovePath { src, dst })
             }
 
-            // `wait 2 seconds` / `wait 200 milliseconds`
+            // `wait until url "<url>" responds [with status <N>] [timeout <N> seconds]` | `wait 2 seconds`
             "wait" => {
                 self.advance();
+                if self.consume_word_ci("until") {
+                    let _ = self.consume_word_ci("url");
+                    let url = self.parse_arg_expr()?;
+                    let _ = self.consume_word_ci("responds");
+                    let mut expected_status = None;
+                    let mut timeout_secs = None;
+                    loop {
+                        if self.is_command_boundary() {
+                            break;
+                        }
+                        if self.consume_word_ci("with") {
+                            let _ = self.consume_word_ci("status");
+                            expected_status = Some(self.parse_expr()?);
+                        } else if self.consume_word_ci("status") {
+                            expected_status = Some(self.parse_expr()?);
+                        } else if self.consume_word_ci("timeout") {
+                            timeout_secs = Some(self.parse_expr()?);
+                            let _ = self.consume_word_ci("seconds");
+                            let _ = self.consume_word_ci("second");
+                        } else {
+                            break;
+                        }
+                    }
+                    return Ok(CommandKind::WaitUntilUrl {
+                        url,
+                        expected_status,
+                        timeout_secs,
+                    });
+                }
                 let _ = self.consume_word_ci("for");
                 let duration = self.parse_expr()?;
                 let mut milliseconds = false;
@@ -2487,6 +2739,45 @@ impl Parser {
                     target,
                 })
             }
+            "install" => {
+                self.advance();
+                let image = self.parse_arg_expr()?;
+                self.expect_word_ci("with")?;
+                let _ = self.consume_word_ci("docker");
+                let _ = self.consume_word_ci("and");
+                let _ = self.consume_word_ci("launch");
+                let mut port = None;
+                let mut name = None;
+                loop {
+                    if self.is_command_boundary() {
+                        break;
+                    }
+                    if self.consume_word_ci("on") {
+                        let _ = self.consume_word_ci("port");
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("port") {
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("named") {
+                        name = Some(self.parse_arg_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                let detached = if self.is_in_background_clause() {
+                    self.advance();
+                    self.skip_fillers();
+                    self.expect_word_ci("background")?;
+                    true
+                } else {
+                    false
+                };
+                Ok(CommandKind::DockerInstallAndLaunch {
+                    image,
+                    port,
+                    name,
+                    detached,
+                })
+            }
             // `search notes for "<query>"` | `search packages for "<pkg>"`
             "search" if self.peek_n_word_ci(1, "notes") => {
                 self.advance();
@@ -2551,11 +2842,47 @@ impl Parser {
                 let name = self.parse_arg_expr()?;
                 Ok(CommandKind::StartContainer { name })
             }
+            "start" if self.peek_n_word_ci(1, "stack") => {
+                self.advance();
+                self.advance();
+                let file = if !self.is_command_boundary() && self.consume_word_ci("from") {
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::ComposeStart { file })
+            }
             "stop" if self.peek_n_word_ci(1, "container") => {
                 self.advance();
                 self.advance();
                 let name = self.parse_arg_expr()?;
                 Ok(CommandKind::StopContainer { name })
+            }
+            "stop" if self.peek_n_word_ci(1, "stack") => {
+                self.advance();
+                self.advance();
+                let file = if !self.is_command_boundary() && self.consume_word_ci("from") {
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::ComposeStop { file })
+            }
+            "restart" if self.peek_n_word_ci(1, "container") => {
+                self.advance();
+                self.advance();
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::DockerRestartContainer { name })
+            }
+            "restart" if self.peek_n_word_ci(1, "stack") => {
+                self.advance();
+                self.advance();
+                let file = if !self.is_command_boundary() && self.consume_word_ci("from") {
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::ComposeRestart { file })
             }
             // `compare files "<p1>" and "<p2>"`
             "compare" => {
@@ -2580,9 +2907,15 @@ impl Parser {
                 let _ = self.consume_word_ci("lines");
                 Ok(CommandKind::NumberLines)
             }
-            // `convert to uppercase` | `convert to lowercase` | `convert <N> <from_unit> to <to_unit>`
+            // `convert media "<src>" to "<dest>"` | `convert to uppercase` | `convert <N> <from_unit> to <to_unit>`
             "convert" => {
                 self.advance();
+                if self.consume_word_ci("media") {
+                    let src = self.parse_arg_expr()?;
+                    self.expect_word_ci("to")?;
+                    let dest = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ConvertMedia { src, dest });
+                }
                 if self.consume_word_ci("to") {
                     let uppercase =
                         if self.consume_word_ci("uppercase") || self.consume_word_ci("upper") {
@@ -2729,7 +3062,15 @@ impl Parser {
                     filter,
                 })
             }
-            // `switch to branch "<name>"`
+            // `switch to branch "<name>"` | `switch cluster context to "<ctx>"`
+            "switch" if self.peek_n_word_ci(1, "cluster") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("context");
+                let _ = self.consume_word_ci("to");
+                let context = self.parse_arg_expr()?;
+                Ok(CommandKind::K8sSwitchContext { context })
+            }
             "switch" => {
                 self.advance();
                 let _ = self.consume_word_ci("to");
@@ -2897,6 +3238,56 @@ impl Parser {
                 self.advance();
                 self.advance();
                 Ok(CommandKind::GenerateUuid)
+            }
+            "generate" if self.peek_n_word_ci(1, "stack") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("file");
+                let _ = self.consume_word_ci("for");
+                let services = if matches!(self.peek().kind, TokenKind::LBracket) {
+                    self.parse_expr()?
+                } else {
+                    let mut items = Vec::new();
+                    while !self.is_command_boundary() && !self.peek_word_ci("saving") {
+                        items.push(self.parse_arg_expr()?);
+                        if matches!(self.peek().kind, TokenKind::Comma) {
+                            self.advance();
+                        }
+                    }
+                    Expr::List(items)
+                };
+                let output_file = if !self.is_command_boundary() && self.consume_word_ci("saving") {
+                    let _ = self.consume_word_ci("to");
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::ComposeGenerate {
+                    services,
+                    output_file,
+                })
+            }
+            "generate" if self.peek_n_word_ci(1, "github") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("workflow");
+                let _ = self.consume_word_ci("for");
+                let stack = self.parse_arg_expr()?;
+                Ok(CommandKind::GenerateGithubWorkflow { stack })
+            }
+            "generate" if self.peek_n_word_ci(1, "qr") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("code");
+                let _ = self.consume_word_ci("for");
+                let text = self.parse_arg_expr()?;
+                let save_path = if !self.is_command_boundary() && self.consume_word_ci("saving") {
+                    let _ = self.consume_word_ci("to");
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::GenerateQrCode { text, save_path })
             }
             "generate" if self.peek_n_word_ci(1, "secret") => {
                 self.advance();
@@ -3094,12 +3485,245 @@ impl Parser {
                 Ok(CommandKind::JumpToBookmark { alias })
             }
 
+            // v6 Docker, Kubernetes & Omni-Terminal Verbs:
+            "containerize" => {
+                self.advance();
+                let _ = self.consume_word_ci("project");
+                let mut port = None;
+                let mut tag = None;
+                loop {
+                    if self.is_command_boundary() {
+                        break;
+                    }
+                    if self.consume_word_ci("on") {
+                        let _ = self.consume_word_ci("port");
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("port") {
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("named") {
+                        tag = Some(self.parse_arg_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                Ok(CommandKind::ContainerizeProject { port, tag })
+            }
+            "build" if self.peek_n_word_ci(1, "image") => {
+                self.advance();
+                self.advance();
+                let tag = self.parse_arg_expr()?;
+                let dir = if !self.is_command_boundary() && self.consume_word_ci("from") {
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::DockerBuildImage { tag, dir })
+            }
+            "pull" if self.peek_n_word_ci(1, "image") => {
+                self.advance();
+                self.advance();
+                let image = self.parse_arg_expr()?;
+                Ok(CommandKind::DockerPullImage { image })
+            }
+            "push" if self.peek_n_word_ci(1, "image") => {
+                self.advance();
+                self.advance();
+                let image = self.parse_arg_expr()?;
+                Ok(CommandKind::DockerPushImage { image })
+            }
+            "prune" if self.peek_n_word_ci(1, "unused") || self.peek_n_word_ci(1, "containers") => {
+                self.advance();
+                let _ = self.consume_word_ci("unused");
+                let _ = self.consume_word_ci("containers");
+                let _ = self.consume_word_ci("and");
+                let _ = self.consume_word_ci("images");
+                Ok(CommandKind::DockerPrune)
+            }
+            "scale" if self.peek_n_word_ci(1, "service") => {
+                self.advance();
+                self.advance();
+                let service = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let replicas = self.parse_expr()?;
+                let _ = self.consume_word_ci("instances");
+                Ok(CommandKind::ComposeScale { service, replicas })
+            }
+            "scale" if self.peek_n_word_ci(1, "deployment") => {
+                self.advance();
+                self.advance();
+                let name = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let replicas = self.parse_expr()?;
+                let _ = self.consume_word_ci("replicas");
+                let namespace = if !self.is_command_boundary() && self.consume_word_ci("in") {
+                    let _ = self.consume_word_ci("namespace");
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::K8sScaleDeployment {
+                    name,
+                    replicas,
+                    namespace,
+                })
+            }
+            "deploy" if self.peek_n_word_ci(1, "manifest") => {
+                self.advance();
+                self.advance();
+                let file = self.parse_arg_expr()?;
+                let namespace = if !self.is_command_boundary() && self.consume_word_ci("in") {
+                    let _ = self.consume_word_ci("namespace");
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::K8sDeployManifest { file, namespace })
+            }
+            "deploy" if self.peek_n_word_ci(1, "project") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("to");
+                let _ = self.consume_word_ci("server");
+                let server = self.parse_arg_expr()?;
+                let mut port = None;
+                let mut app_name = None;
+                loop {
+                    if self.is_command_boundary() {
+                        break;
+                    }
+                    if self.consume_word_ci("on") {
+                        let _ = self.consume_word_ci("port");
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("port") {
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("named") {
+                        app_name = Some(self.parse_arg_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                Ok(CommandKind::DeployProjectToServer {
+                    server,
+                    port,
+                    app_name,
+                })
+            }
+            "forward" if self.peek_n_word_ci(1, "port") => {
+                self.advance();
+                self.advance();
+                let local_port = self.parse_expr()?;
+                self.expect_word_ci("to")?;
+                let _ = self.consume_word_ci("pod");
+                let pod = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("port");
+                let remote_port = self.parse_expr()?;
+                let namespace = if !self.is_command_boundary() && self.consume_word_ci("in") {
+                    let _ = self.consume_word_ci("namespace");
+                    Some(self.parse_arg_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::K8sPortForward {
+                    local_port,
+                    pod,
+                    remote_port,
+                    namespace,
+                })
+            }
+            "flush" if self.peek_n_word_ci(1, "dns") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("cache");
+                Ok(CommandKind::FlushDnsCache)
+            }
+            "resolve" if self.peek_n_word_ci(1, "full") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("path");
+                let _ = self.consume_word_ci("of");
+                let path = self.parse_arg_expr()?;
+                Ok(CommandKind::ResolveFullPath { path })
+            }
+            "take" if self.peek_n_word_ci(1, "screenshot") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("saving");
+                let _ = self.consume_word_ci("to");
+                let path = self.parse_arg_expr()?;
+                Ok(CommandKind::TakeScreenshot { path })
+            }
+            "lock" if self.peek_n_word_ci(1, "screen") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::LockScreen)
+            }
+
             // Explicit external command runner:
             // `run "uname -a"` (shell_string = true if 1 quoted string with spaces and no extra args)
             // OR `run git status` / `run "git" with "status"`
             "run" | "execute" | "running" => {
                 self.advance();
                 self.skip_fillers();
+                if word == "run" && self.consume_word_ci("image") {
+                    let image = self.parse_arg_expr()?;
+                    let mut port_mapping = None;
+                    let mut name = None;
+                    let mut volumes = Vec::new();
+                    let mut envs = Vec::new();
+                    loop {
+                        if self.is_command_boundary() {
+                            break;
+                        }
+                        if self.consume_word_ci("on") {
+                            let _ = self.consume_word_ci("port");
+                            port_mapping = Some(self.parse_arg_expr()?);
+                        } else if self.consume_word_ci("port") {
+                            port_mapping = Some(self.parse_arg_expr()?);
+                        } else if self.consume_word_ci("named") {
+                            name = Some(self.parse_arg_expr()?);
+                        } else if self.consume_word_ci("with") {
+                            if self.consume_word_ci("volume") {
+                                volumes.push(self.parse_arg_expr()?);
+                            } else if self.consume_word_ci("env") {
+                                envs.push(self.parse_arg_expr()?);
+                            } else {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let detached = if self.is_in_background_clause() {
+                        self.advance();
+                        self.skip_fillers();
+                        self.expect_word_ci("background")?;
+                        true
+                    } else {
+                        false
+                    };
+                    return Ok(CommandKind::DockerRunImage {
+                        image,
+                        port_mapping,
+                        name,
+                        volumes,
+                        envs,
+                        detached,
+                    });
+                }
+                if word == "execute" {
+                    let saved_exec = self.pos;
+                    if let Ok(cmd_expr) = self.parse_arg_expr() {
+                        if self.consume_word_ci("inside") {
+                            let _ = self.consume_word_ci("container");
+                            let container = self.parse_arg_expr()?;
+                            return Ok(CommandKind::DockerExec {
+                                command: cmd_expr,
+                                container,
+                            });
+                        }
+                    }
+                    self.pos = saved_exec;
+                }
                 if self.peek_word_ci("system") && self.peek_n_word_ci(1, "doctor") {
                     self.advance();
                     self.advance();

@@ -3,12 +3,17 @@
 pub mod all_commands;
 pub mod archive;
 pub mod clipboard;
+pub mod containers_devops;
 pub mod data;
 pub mod desktop;
 pub mod devops;
 pub mod doctor;
 pub mod interactive;
+pub mod k8s_devops;
+pub mod media_extras;
 pub mod network;
+pub mod omni_bridge;
+pub mod omni_terminal;
 pub mod patterns;
 pub mod power_suite;
 pub mod project;

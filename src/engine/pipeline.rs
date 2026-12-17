@@ -90,6 +90,11 @@ enum StagePlan {
         args: Vec<String>,
         cwd: PathBuf,
     },
+    OmniBridge {
+        program: String,
+        args: Vec<String>,
+        cwd: PathBuf,
+    },
     External {
         program: String,
         args: Vec<String>,
@@ -457,6 +462,18 @@ impl Engine {
                     worker_threads.push(handle);
                 }
 
+                StagePlan::OmniBridge { program, args, cwd } => {
+                    let r = stdin_ep.into_reader();
+                    let w = stdout_ep.into_writer();
+                    let e = stderr_ep.into_writer();
+                    let handle = thread::spawn(move || {
+                        crate::builders::omni_bridge::execute_omni_bridge(
+                            &program, &args, &cwd, r, w, e,
+                        )
+                    });
+                    worker_threads.push(handle);
+                }
+
                 StagePlan::External { program, args } => {
                     let mut cmd = Command::new(&program);
                     cmd.args(&args);
@@ -788,6 +805,38 @@ impl Engine {
             | CommandKind::BookmarkFolder { .. }
             | CommandKind::JumpToBookmark { .. }
             | CommandKind::SaveNote { .. }
+            | CommandKind::DockerInstallAndLaunch { .. }
+            | CommandKind::DockerRunImage { .. }
+            | CommandKind::ContainerizeProject { .. }
+            | CommandKind::DockerBuildImage { .. }
+            | CommandKind::DockerPullImage { .. }
+            | CommandKind::DockerPushImage { .. }
+            | CommandKind::DockerRestartContainer { .. }
+            | CommandKind::DockerRemoveContainer { .. }
+            | CommandKind::DockerRemoveImage { .. }
+            | CommandKind::DockerPrune
+            | CommandKind::DockerExec { .. }
+            | CommandKind::ComposeStart { .. }
+            | CommandKind::ComposeStop { .. }
+            | CommandKind::ComposeRestart { .. }
+            | CommandKind::ComposeScale { .. }
+            | CommandKind::ComposeGenerate { .. }
+            | CommandKind::K8sDeployManifest { .. }
+            | CommandKind::K8sScaleDeployment { .. }
+            | CommandKind::K8sPortForward { .. }
+            | CommandKind::K8sSwitchContext { .. }
+            | CommandKind::WaitUntilUrl { .. }
+            | CommandKind::DeployProjectToServer { .. }
+            | CommandKind::GenerateGithubWorkflow { .. }
+            | CommandKind::FlushDnsCache
+            | CommandKind::CreateEmptyFile { .. }
+            | CommandKind::CreateTempFile
+            | CommandKind::CreateTempFolder
+            | CommandKind::ResolveFullPath { .. }
+            | CommandKind::FindCommand { .. }
+            | CommandKind::TakeScreenshot { .. }
+            | CommandKind::LockScreen
+            | CommandKind::ConvertMedia { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1568,6 +1617,373 @@ impl Engine {
                 };
                 crate::builders::power_suite::save_note(&txt, t.as_deref())?;
                 let _ = writeln!(stdout, "Saved note [{}]", t.as_deref().unwrap_or("general"));
+                Ok(0)
+            }
+
+            CommandKind::DockerInstallAndLaunch {
+                image,
+                port,
+                name,
+                detached,
+            } => {
+                let img = self.eval_arg_single(image)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()?.clamp(1, 65535) as u16),
+                    None => None,
+                };
+                let n = match name {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let msg = crate::builders::containers_devops::install_and_launch(
+                    &img,
+                    p,
+                    n.as_deref(),
+                    *detached,
+                )?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerRunImage {
+                image,
+                port_mapping,
+                name,
+                volumes,
+                envs,
+                detached,
+            } => {
+                let img = self.eval_arg_single(image)?;
+                let pm = match port_mapping {
+                    Some(pe) => Some(self.eval_arg_single(pe)?),
+                    None => None,
+                };
+                let n = match name {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let mut vs = Vec::with_capacity(volumes.len());
+                for v in volumes {
+                    vs.push(self.eval_arg_single(v)?);
+                }
+                let mut es = Vec::with_capacity(envs.len());
+                for e in envs {
+                    es.push(self.eval_arg_single(e)?);
+                }
+                let msg = crate::builders::containers_devops::run_image(
+                    &img,
+                    pm.as_deref(),
+                    n.as_deref(),
+                    &vs,
+                    &es,
+                    *detached,
+                )?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ContainerizeProject { port, tag } => {
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()?.clamp(1, 65535) as u16),
+                    None => None,
+                };
+                let t = match tag {
+                    Some(te) => Some(self.eval_arg_single(te)?),
+                    None => None,
+                };
+                let msg = crate::builders::containers_devops::containerize_project(
+                    &self.cwd,
+                    p,
+                    t.as_deref(),
+                )?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerBuildImage { tag, dir } => {
+                let t = self.eval_arg_single(tag)?;
+                let d = match dir {
+                    Some(de) => self.resolve_path_expr(de)?,
+                    None => self.cwd.clone(),
+                };
+                let msg = crate::builders::containers_devops::build_image(&t, &d)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerPullImage { image } => {
+                let img = self.eval_arg_single(image)?;
+                let msg = crate::builders::containers_devops::pull_image(&img)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerPushImage { image } => {
+                let img = self.eval_arg_single(image)?;
+                let msg = crate::builders::containers_devops::push_image(&img)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerRestartContainer { name } => {
+                let n = self.eval_arg_single(name)?;
+                let msg = crate::builders::containers_devops::restart_container(&n)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerRemoveContainer { name, force } => {
+                let n = self.eval_arg_single(name)?;
+                let msg = crate::builders::containers_devops::remove_container(&n, *force)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerRemoveImage { image } => {
+                let img = self.eval_arg_single(image)?;
+                let msg = crate::builders::containers_devops::remove_image(&img)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerPrune => {
+                let msg = crate::builders::containers_devops::prune_unused()?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DockerExec { command, container } => {
+                let cmd = self.eval_arg_single(command)?;
+                let ctr = self.eval_arg_single(container)?;
+                let out = crate::builders::containers_devops::exec_in_container(&cmd, &ctr)?;
+                if !out.is_empty() {
+                    let _ = writeln!(stdout, "{}", out);
+                }
+                Ok(0)
+            }
+
+            CommandKind::ComposeStart { file } => {
+                let f = match file {
+                    Some(fe) => Some(self.resolve_path_expr(fe)?),
+                    None => None,
+                };
+                let msg = crate::builders::containers_devops::compose_start(&self.cwd, f.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ComposeStop { file } => {
+                let f = match file {
+                    Some(fe) => Some(self.resolve_path_expr(fe)?),
+                    None => None,
+                };
+                let msg = crate::builders::containers_devops::compose_stop(&self.cwd, f.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ComposeRestart { file } => {
+                let f = match file {
+                    Some(fe) => Some(self.resolve_path_expr(fe)?),
+                    None => None,
+                };
+                let msg =
+                    crate::builders::containers_devops::compose_restart(&self.cwd, f.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ComposeScale { service, replicas } => {
+                let svc = self.eval_arg_single(service)?;
+                let rep = self.eval_expr(replicas)?.as_int()?.max(0) as u32;
+                let msg = crate::builders::containers_devops::compose_scale(&self.cwd, &svc, rep)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ComposeGenerate {
+                services,
+                output_file,
+            } => {
+                let list = self.eval_expr_with_expansion(services)?;
+                let f = match output_file {
+                    Some(fe) => Some(self.resolve_path_expr(fe)?),
+                    None => None,
+                };
+                let dest = crate::builders::containers_devops::generate_stack_file(
+                    &self.cwd,
+                    &list,
+                    f.as_deref(),
+                )?;
+                let _ = writeln!(stdout, "Generated Compose stack at '{}'", dest.display());
+                Ok(0)
+            }
+
+            CommandKind::K8sDeployManifest { file, namespace } => {
+                let f = self.resolve_path_expr(file)?;
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let msg = crate::builders::k8s_devops::deploy_manifest(&f, ns.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::K8sScaleDeployment {
+                name,
+                replicas,
+                namespace,
+            } => {
+                let n = self.eval_arg_single(name)?;
+                let r = self.eval_expr(replicas)?.as_int()?.max(0) as u32;
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let msg =
+                    crate::builders::k8s_devops::scale_deployment(&n, r, ns.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::K8sPortForward {
+                local_port,
+                pod,
+                remote_port,
+                namespace,
+            } => {
+                let lp = self.eval_expr(local_port)?.as_int()?.clamp(1, 65535) as u16;
+                let p = self.eval_arg_single(pod)?;
+                let rp = self.eval_expr(remote_port)?.as_int()?.clamp(1, 65535) as u16;
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let msg =
+                    crate::builders::k8s_devops::port_forward(lp, &p, rp, ns.as_deref())?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::K8sSwitchContext { context } => {
+                let ctx = self.eval_arg_single(context)?;
+                let msg = crate::builders::k8s_devops::switch_context(&ctx)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::WaitUntilUrl {
+                url,
+                expected_status,
+                timeout_secs,
+            } => {
+                let u = self.eval_arg_single(url)?;
+                let status = match expected_status {
+                    Some(se) => self.eval_expr(se)?.as_int()?.clamp(100, 599) as u16,
+                    None => 200,
+                };
+                let timeout = match timeout_secs {
+                    Some(te) => self.eval_expr(te)?.as_int()?.max(1) as u64,
+                    None => 30,
+                };
+                let cancel = self.cancel_flag.clone();
+                let msg =
+                    crate::builders::k8s_devops::wait_until_url(&u, status, timeout, &cancel)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DeployProjectToServer {
+                server,
+                port,
+                app_name,
+            } => {
+                let srv = self.eval_arg_single(server)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()?.clamp(1, 65535) as u16),
+                    None => None,
+                };
+                let app = match app_name {
+                    Some(ae) => Some(self.eval_arg_single(ae)?),
+                    None => None,
+                };
+                let cancel = self.cancel_flag.clone();
+                let msg = crate::builders::k8s_devops::deploy_project_to_server(
+                    &self.cwd,
+                    &srv,
+                    p,
+                    app.as_deref(),
+                    &cancel,
+                )?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::GenerateGithubWorkflow { stack } => {
+                let st = self.eval_arg_single(stack)?;
+                let dest = crate::builders::k8s_devops::generate_github_workflow(&self.cwd, &st)?;
+                let _ = writeln!(stdout, "Generated GitHub Actions workflow '{}'", dest.display());
+                Ok(0)
+            }
+
+            CommandKind::FlushDnsCache => {
+                let msg = crate::builders::omni_terminal::flush_dns_cache()?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::CreateEmptyFile { path } => {
+                let p = self.resolve_path_expr(path)?;
+                let created = crate::builders::omni_terminal::create_empty_file(&p)?;
+                let _ = writeln!(stdout, "Created '{}'", created.display());
+                Ok(0)
+            }
+
+            CommandKind::CreateTempFile => {
+                let p = crate::builders::omni_terminal::create_temp_file()?;
+                let _ = writeln!(stdout, "{}", p.display());
+                Ok(0)
+            }
+
+            CommandKind::CreateTempFolder => {
+                let p = crate::builders::omni_terminal::create_temp_folder()?;
+                let _ = writeln!(stdout, "{}", p.display());
+                Ok(0)
+            }
+
+            CommandKind::ResolveFullPath { path } => {
+                let p = self.resolve_path_expr(path)?;
+                let canon = crate::builders::omni_terminal::resolve_full_path(&p)?;
+                let _ = writeln!(stdout, "{}", canon.display());
+                Ok(0)
+            }
+
+            CommandKind::FindCommand { name } => {
+                let n = self.eval_arg_single(name)?;
+                let resolved = crate::builders::omni_terminal::find_command(&n)?;
+                let _ = writeln!(stdout, "{}", resolved);
+                Ok(0)
+            }
+
+            CommandKind::TakeScreenshot { path } => {
+                let p = self.resolve_path_expr(path)?;
+                let msg = crate::builders::omni_terminal::take_screenshot(&p)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::LockScreen => {
+                let msg = crate::builders::omni_terminal::lock_screen()?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::ConvertMedia { src, dest } => {
+                let s = self.resolve_path_expr(src)?;
+                let d = self.resolve_path_expr(dest)?;
+                let msg = crate::builders::media_extras::convert_media(&s, &d)?;
+                let _ = writeln!(stdout, "{}", msg);
                 Ok(0)
             }
 
@@ -2521,6 +2937,167 @@ impl Engine {
                 ))
             }
 
+            CommandKind::ShowContainerStats => Ok(StagePlan::ObjectSource(
+                crate::builders::containers_devops::show_container_stats()?,
+            )),
+
+            CommandKind::ComposeLogs { service, tail } => {
+                let svc = match service {
+                    Some(se) => Some(self.eval_arg_single(se)?),
+                    None => None,
+                };
+                let t = match tail {
+                    Some(te) => Some(self.eval_expr(te)?.as_int()?.max(1) as usize),
+                    None => None,
+                };
+                Ok(StagePlan::RawText(
+                    crate::builders::containers_devops::compose_logs(
+                        &self.cwd,
+                        svc.as_deref(),
+                        t,
+                    )?,
+                ))
+            }
+
+            CommandKind::K8sListPods { namespace } => {
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::k8s_devops::list_cluster_pods(ns.as_deref())?,
+                ))
+            }
+
+            CommandKind::K8sListServices { namespace } => {
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::k8s_devops::list_cluster_services(ns.as_deref())?,
+                ))
+            }
+
+            CommandKind::K8sPodLogs {
+                name,
+                namespace,
+                tail,
+            } => {
+                let n = self.eval_arg_single(name)?;
+                let ns = match namespace {
+                    Some(ne) => Some(self.eval_arg_single(ne)?),
+                    None => None,
+                };
+                let t = match tail {
+                    Some(te) => Some(self.eval_expr(te)?.as_int()?.max(1) as usize),
+                    None => None,
+                };
+                Ok(StagePlan::RawText(crate::builders::k8s_devops::pod_logs(
+                    &n,
+                    ns.as_deref(),
+                    t,
+                )?))
+            }
+
+            CommandKind::K8sCurrentContext => Ok(StagePlan::RawText(
+                crate::builders::k8s_devops::current_context()?,
+            )),
+
+            CommandKind::ShowBlockDevices => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_block_devices()?,
+            )),
+
+            CommandKind::ShowUsbDevices => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_usb_devices()?,
+            )),
+
+            CommandKind::ShowPciDevices => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_pci_devices()?,
+            )),
+
+            CommandKind::ShowKernelLogs => Ok(StagePlan::RawText(
+                crate::builders::omni_terminal::show_kernel_logs(),
+            )),
+
+            CommandKind::ShowLoadedModules => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_loaded_modules()?,
+            )),
+
+            CommandKind::ShowBatteryStatus => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_battery_status()?,
+            )),
+
+            CommandKind::ShowRoutingTable => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_routing_table()?,
+            )),
+
+            CommandKind::ShowArpTable => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_arp_table()?,
+            )),
+
+            CommandKind::ShowActiveConnections => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_active_connections()?,
+            )),
+
+            CommandKind::ShowWifiPassword { ssid } => {
+                let s = self.eval_arg_single(ssid)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::omni_terminal::show_wifi_password(&s)?,
+                ))
+            }
+
+            CommandKind::ShowFileType { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::omni_terminal::show_file_type(&p)?,
+                ))
+            }
+
+            CommandKind::ShowOpenFiles { pid } => {
+                let p = match pid {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()?.max(1) as u32),
+                    None => None,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::omni_terminal::show_open_files(p)?,
+                ))
+            }
+
+            CommandKind::ShowEnvironmentVariables => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_environment_variables(),
+            )),
+
+            CommandKind::ShowInstalledApps => Ok(StagePlan::ObjectSource(
+                crate::builders::omni_terminal::show_installed_apps()?,
+            )),
+
+            CommandKind::ShowCalendar => Ok(StagePlan::RawText(
+                crate::builders::omni_terminal::show_calendar(),
+            )),
+
+            CommandKind::ShowDateTime => Ok(StagePlan::RawText(
+                crate::builders::omni_terminal::show_date_time(),
+            )),
+
+            CommandKind::GenerateQrCode { text, save_path } => {
+                let txt = self.eval_arg_single(text)?;
+                let save = match save_path {
+                    Some(pe) => Some(self.resolve_path_expr(pe)?),
+                    None => None,
+                };
+                Ok(StagePlan::RawText(
+                    crate::builders::media_extras::generate_qr_code(&txt, save.as_deref())?,
+                ))
+            }
+
+            CommandKind::ShowWeather { city } => {
+                let c = self.eval_arg_single(city)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::media_extras::show_weather(&c)?,
+                ))
+            }
+
             CommandKind::RunWasm { path, args } => {
                 let p = self.resolve_path_expr(path)?;
                 let mut evaluated = Vec::new();
@@ -2603,6 +3180,15 @@ impl Engine {
 
                 if !*shell_string && crate::builders::shims::should_use_shim(&prog_str) {
                     return Ok(StagePlan::Shim {
+                        program: prog_str,
+                        args: expanded_args,
+                        cwd: self.cwd.clone(),
+                    });
+                }
+
+                if !*shell_string && crate::builders::omni_bridge::should_use_omni_bridge(&prog_str)
+                {
+                    return Ok(StagePlan::OmniBridge {
                         program: prog_str,
                         args: expanded_args,
                         cwd: self.cwd.clone(),
@@ -2975,6 +3561,22 @@ fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
             | CommandKind::ListBookmarks
             | CommandKind::ListNotes { .. }
             | CommandKind::SearchNotes { .. }
+            | CommandKind::ShowContainerStats
+            | CommandKind::K8sListPods { .. }
+            | CommandKind::K8sListServices { .. }
+            | CommandKind::ShowBlockDevices
+            | CommandKind::ShowUsbDevices
+            | CommandKind::ShowPciDevices
+            | CommandKind::ShowLoadedModules
+            | CommandKind::ShowBatteryStatus
+            | CommandKind::ShowRoutingTable
+            | CommandKind::ShowArpTable
+            | CommandKind::ShowActiveConnections
+            | CommandKind::ShowFileType { .. }
+            | CommandKind::ShowOpenFiles { .. }
+            | CommandKind::ShowEnvironmentVariables
+            | CommandKind::ShowInstalledApps
+            | CommandKind::ShowWeather { .. }
     )
 }
 
