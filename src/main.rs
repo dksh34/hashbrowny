@@ -15,6 +15,7 @@ use hashbrowny::grammar::parse_script;
 use hashbrowny::grammar::registry::global_registry;
 use hashbrowny::lsp::run_lsp_stdio;
 use hashbrowny::pkg::{init_project, install_package, publish_package, remove_package};
+use hashbrowny::playground::run_playground;
 use hashbrowny::repl::run_repl;
 use hashbrowny::tui::run_studio;
 use std::fs;
@@ -141,6 +142,12 @@ enum PkgCommand {
         /// File or directory to test (defaults to current working directory)
         path: Option<PathBuf>,
     },
+    /// Launch the built-in local web Playground IDE (`http://127.0.0.1:7474`)
+    Playground {
+        /// Port to bind the local HTTP Playground server
+        #[arg(long, default_value_t = 7474)]
+        port: u16,
+    },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
     /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
@@ -240,6 +247,9 @@ fn try_main() -> Result<i32> {
                 let summary = run_test_suite(&target)?;
                 print!("{}", format_test_summary(&summary));
                 return Ok(if summary.failed == 0 { 0 } else { 1 });
+            }
+            PkgCommand::Playground { port } => {
+                run_playground(port)?;
             }
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;

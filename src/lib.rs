@@ -13,6 +13,8 @@ pub mod os;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pkg;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod playground;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod repl;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tui;
