@@ -3,6 +3,7 @@
 pub mod all_commands;
 pub mod archive;
 pub mod clipboard;
+pub mod data;
 pub mod desktop;
 pub mod network;
 pub mod registry_store;
