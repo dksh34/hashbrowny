@@ -1,30 +1,27 @@
 # Hashbrowny (`hsb`)
 
-**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in shell compilation, sandboxed WebAssembly plugins, and a built-in IDE studio & Language Server.
+**Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in shell compilation, sandboxed WebAssembly plugins, standalone binary bundling, and a built-in IDE studio & Language Server.
 
-## Highlights (v1 Phases 1–4 + v2)
+## Highlights (v1 + v2 + v3 Pure-English Platform)
 
-- **Pure Structured English**: `please set x to 10`, `find text "error" in "app.log" then sort lines saving output to "out.txt"`.
-- **v2 Universal Cross-OS Feature Matrix (Linux, Windows, macOS)**:
-  - **Structured Data**: `query json|yaml|toml "<path>" in "<file>"`, `set json "<path>" in "<file>" to <val>`.
-  - **Unified Telemetry**: `get system info`, `get cpu usage`, `get memory usage`, `get disk usage` / `get drives` (all emitting `StreamRecord` pipelines).
-  - **Filesystem Links & Permissions**: `link "<src>" to "<dest>"`, `make "<file>" executable`.
-  - **Persistent `PATH` Manager**: `add "<dir>" to user path`, `remove "<dir>" from user path`, `list path entries`.
-  - **Structured Event & Audit Log**: `log event "<msg>" with level "error"`, `get event logs where level is "error"`.
-  - **Cross-OS Secret Vault / Keychain**: `save secret "<key>" as "<val>"`, `read secret "<key>"`, `delete secret "<key>"`.
-  - **Universal Safe Trash & Terminal QuickLook**: `trash "<path>"`, `empty trash`, `preview "<file>"`.
-- **Zero-Lock-In Shell Transpiler (`hsb compile` / `--to-bash` / `--to-ps1`)**:
-  - Deterministically compiles `.hsb` ASTs to standalone POSIX Bash, Zsh, or PowerShell scripts.
-- **Sandboxed WebAssembly Plugin Runtime (`wasmi`)**:
-  - Fuel-metered WASM plugin host ABI (`hsb_log`, `hsb_read_input`, `hsb_write_output`, `hsb_get_env`) supporting `.wasm` packages via `hsb install`, `hsb publish`, `load module`, and `run wasm`.
-- **Built-in JSON-RPC Language Server (`hsb lsp`)**:
-  - Live syntax diagnostics (caret spans + `"Did you mean...?"` suggestions), hover docs, document symbols, and autocomplete for VS Code, Cursor, and Neovim.
-- **Dry-Run, Execution Tracing & Step Debugger**:
-  - `hsb --dry-run <script.hsb>`, `hsb --trace <script.hsb>`, and interactive `hsb debug <script.hsb>` (`step`, `next`, `print <var>`, `vars`, `continue`).
-- **VS Code-Style Predictive Studio CLI (`hsb --studio` / `Ctrl+P`)**:
-  - Pure-Rust `ratatui` Studio IDE with fuzzy Command Palette, `<placeholder>` tab-stops, dimmed inline Ghost-Text IntelliSense, syntax highlighting, and clean TTY handoff for interactive tools (`nvim`, `htop`).
-- **Dual-Lane Streaming & Cross-OS Backends**:
-  - OS pipes (`os_pipe`) with concurrent user-function stages & cohesive background chains (`... in background`), structured object stages (`where`, `select`, `sort by`, `as json`, `as table`), Win32 Job Objects/`winreg`/`winget`, macOS `brew`/`launchctl`/`defaults`, Linux `/proc`/`systemd`/`apt`, and legacy shims.
+- **100% Pure-English Terminal Dictionary**: Every everyday Linux, Windows, and macOS utility without cryptic flags or symbol soup:
+  - **Files & Metadata**: `show details for "<path>"`, `compare files "<a>" and "<b>"`, `change permissions of "<p>" to "executable"`, `change owner of "<p>" to "<user>"`, `find files named "*.rs" in "src"`, `show folder size of "src"`.
+  - **Text Streams**: `remove duplicate lines`, `reverse lines`, `number lines`, `convert to uppercase`, `convert to lowercase`, `split by "," taking column 2`, `join lines with "-"`.
+  - **Networking & Identity**: `check connection to "<host>" count 2`, `trace route to "<host>"`, `lookup domain "<domain>"`, `show network interfaces`, `test port 443 on "<host>"`, `show current user`, `show system uptime`, `show kernel version`, `set hostname to "<name>"`.
+  - **Built-in Discovery**: `how do i "compare files"` searches registered pure-English syntax with synonym expansion.
+- **Pure-English Spreadsheets, Aggregations & SQLite (`sqlite3`)**:
+  - `read spreadsheet "<file.csv>"`, `save as spreadsheet "<file.csv>"`, `read json lines "<file.jsonl>"`, `save as json lines "<file.jsonl>"`.
+  - `group by <field>` and `calculate sum|average|minimum|maximum|count of <field> [grouped by <field>]`.
+  - Zero-SQL database CRUD: `create table`, `insert row`, `get rows from database ... table ... then where ... then sort by ... then select ...`, `update rows`, `delete rows`.
+- **Pure-English Git, Containers, Remote Servers & Watcher**:
+  - Git: `show repository status`, `save all changes with message "<msg>"`, `upload changes`, `download latest changes`, `create branch "<name>"`, `switch to branch "<name>"`, `show commit history last 10`.
+  - Containers (`docker` / `podman`): `list running containers`, `list all containers`, `start container`, `stop container`, `show logs for container`, `list container images`.
+  - Remote SSH & Fleet: `on remote server "user@host" run "<cmd>"`, `on all servers in [...] run "<cmd>"`, `send "<local>" to remote server ...`, `fetch "<remote>" from remote server ...`.
+  - Live Folder Watcher: `watch folder "<dir>" matching "*.rs" and whenever files change run "<cmd>"`.
+- **Hardened AEAD Vault, Crypto & Single-Binary Bundler**:
+  - `ChaCha20-Poly1305` authenticated `vault.db` encryption (`save secret`, `read secret`, `delete secret`), `hash file`/`hash text` SHA-256, `generate secret length 32`, and `hsb bundle app.hsb -o my_tool` to compile scripts + modules + `.wasm` plugins into one self-contained executable.
+- **Zero-Lock-In Transpiler, WebAssembly Plugins, Studio CLI & LSP**:
+  - `hsb compile` / `--to-bash` / `--to-ps1` / `--to-zsh`, `wasmi` plugin runtime, `hsb lsp` Language Server, `hsb --studio` (`Ctrl+P`), `hsb --dry-run`, `hsb --trace`, and `hsb debug`.
 
 ## Quick Web Installers
 
