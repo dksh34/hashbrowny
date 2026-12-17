@@ -324,6 +324,21 @@ impl CheatsheetApp {
                 KeyCode::Esc => {
                     self.focus = CheatsheetFocus::Search;
                 }
+                KeyCode::Backspace => {
+                    self.focus = CheatsheetFocus::Search;
+                    self.query.pop();
+                    self.show_suggestions = true;
+                    self.refresh_search();
+                }
+                KeyCode::Char(c)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    self.focus = CheatsheetFocus::Search;
+                    self.query.push(c);
+                    self.show_suggestions = true;
+                    self.refresh_search();
+                }
                 _ => {}
             },
             CheatsheetFocus::Commands => match key.code {
@@ -355,6 +370,21 @@ impl CheatsheetApp {
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.copy_selected_command();
+                }
+                KeyCode::Backspace => {
+                    self.focus = CheatsheetFocus::Search;
+                    self.query.pop();
+                    self.show_suggestions = true;
+                    self.refresh_search();
+                }
+                KeyCode::Char(c)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    self.focus = CheatsheetFocus::Search;
+                    self.query.push(c);
+                    self.show_suggestions = true;
+                    self.refresh_search();
                 }
                 _ => {}
             },

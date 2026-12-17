@@ -2,7 +2,13 @@
 
 **Hashbrowny** (`hsb`, scripts: `.hsb`) is a cross-platform scripting language and interactive shell written in pure structured English with dual-lane OS byte/line streaming, PowerShell-style structured object pipelines, zero-lock-in transpilation & reverse Bash/PowerShell import, sandboxed WebAssembly plugins, standalone binary bundling, interactive prompts/spinners/progress bars, native testing, Project Autopilot, an HTTP/webhook server, content-addressed snapshots, system doctor/error diagnosis, live terminal dashboards, Docker/Podman/Compose & Kubernetes DevOps automation, the Omni-Terminal command encyclopedia & auto-bridge, pure-Rust QR SVG generation, and a built-in web playground & Language Server.
 
-## Highlights (v1 – v6 Omni-Terminal & DevOps Autopilot Edition)
+## Highlights (v1 – v7 3-in-1 Interactive TUI Suite & Omni-Terminal Edition)
+
+- **3-in-1 Interactive Mouse + Keyboard TUI Suite (v7)**:
+  - `hsb cheatsheet` (`open cheatsheet`): Google/YouTube-style Command Atlas with live autocomplete suggestions, `~/.hsb_search_history`, `cat:` / `os:` filter chips, intent synonyms, `"Did you mean...?"` typo recovery, 10 clickable categories, cross-OS mappings, editable placeholder fields, and clickable `[ Run Command ]` / `[ Send to REPL ]` / `[ Copy ]` actions.
+  - `hsb files` (`open file explorer` / `open files`): Dual-pane Interactive File, Code & Project Commander with clickable parent breadcrumbs, `[ Projects ]` auto-discovery toggle, rich preview pane, `[ Start Project :5000 ]` / `[ Containerize ]` / `[ Snapshot ]` / `[ Compress ]` / `[ Safe Trash ]` / `[ Hash SHA-256 ]` toolbar, and inline command bar.
+  - `hsb hub` / `hsb control` (`open mission control`): Four mouse-clickable tabs (`Processes & Ports`, `Containers & Cluster`, `Snapshots & Tasks`, `Vault, Config & Notes`) with instant filter and live row actions (`Kill Process`, `Free Port`, container `Start`/`Stop`/`Restart`/`Logs`, `Restore Snapshot`, config/note add & delete).
+  - Unified Top Switcher Bar (`[F1] Cheatsheet | [F2] Files & Projects | [F3] Mission Control | [F4] Predictive Studio | [Esc/Ctrl+Q] Exit`) with clean `EnableMouseCapture`/`DisableMouseCapture` lifecycle.
 
 - **Docker, Podman & Compose Autopilot**: `install "<image>" with docker and launch on port 5000`, `run image`, `containerize project on port 5000` (multi-stage `Dockerfile` + `.dockerignore` generation), `show container stats` (`where`/`select`), Compose `start stack` / `stop stack` / `scale service`, and `generate stack file for`.
 - **Kubernetes, Healthchecks & Remote Deploy**: `list cluster pods`, `list cluster services`, `deploy manifest`, `scale deployment`, `show logs for pod`, `forward port`, `wait until url "..." responds`, `deploy project to server` (default port `5000`), and `generate github workflow for`.
