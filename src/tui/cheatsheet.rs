@@ -557,7 +557,7 @@ impl CheatsheetApp {
             Style::default().fg(Color::DarkGray)
         };
         let search_title = format!(
-            " 🔍 Search Command Atlas ({} matches) — try `cat:devops`, `os:macos`, `kill port`, `docker` ",
+            " Search Command Atlas ({} matches) — try `cat:devops`, `os:macos`, `kill port`, `docker` ",
             self.output.results.len()
         );
         let search_text = if self.query.is_empty() {

@@ -332,6 +332,7 @@ get system info then select os, arch, cpu_cores then as json</textarea>
       const d = await r.json();
       document.getElementById('output').textContent = d.error ? ('ERROR: ' + d.error) : d.code;
     }
+    window.addEventListener('DOMContentLoaded', () => { runScript(); });
   </script>
 </body>
 </html>

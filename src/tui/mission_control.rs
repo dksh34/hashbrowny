@@ -696,12 +696,12 @@ impl MissionControlApp {
                 Color::Green,
             ),
             HubInputMode::Search => (
-                " 🔍 Filter Current Tab ",
+                " Filter Current Tab ",
                 format!("{}_", self.search_query),
                 Color::Yellow,
             ),
             HubInputMode::Normal => (
-                " 🔍 Search (press / or click to filter) ",
+                " Search (press / or click to filter) ",
                 if self.search_query.is_empty() {
                     "Type / to filter items in this tab...".to_string()
                 } else {

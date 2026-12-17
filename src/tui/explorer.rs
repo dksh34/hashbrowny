@@ -298,14 +298,22 @@ impl ExplorerApp {
                 lines.push(String::new());
                 lines.push(format!("--- {} ---", readme.file_name().unwrap_or_default().to_string_lossy()));
                 if let Ok(p) = preview_file(&readme, false) {
-                    lines.extend(p.lines().take(35).map(ToString::to_string));
+                    lines.extend(
+                        strip_ansi_csi(&p)
+                            .lines()
+                            .take(35)
+                            .map(|l| l.replace('\t', "    ")),
+                    );
                 }
             }
             self.preview_lines = lines;
         } else {
             match preview_file(&target, false) {
                 Ok(rendered) => {
-                    self.preview_lines = rendered.lines().map(ToString::to_string).collect();
+                    self.preview_lines = strip_ansi_csi(&rendered)
+                        .lines()
+                        .map(|l| l.replace('\t', "    "))
+                        .collect();
                 }
                 Err(e) => {
                     self.preview_lines = vec![format!("Unable to preview {}: {}", target.display(), e)];
@@ -693,7 +701,7 @@ impl ExplorerApp {
         frame.render_widget(
             Paragraph::new(filter_line).block(
                 Block::default()
-                    .title(" 🔍 Filter Files & Projects ")
+                    .title(" Filter Files & Projects ")
                     .borders(Borders::ALL)
                     .border_style(filter_border),
             ),
@@ -856,10 +864,13 @@ impl ExplorerApp {
                 items.push(ListItem::new(line));
             } else {
                 let e = &self.entries[self.filtered_entries[abs_idx]];
-                let (icon, fg) = if e.is_dir {
-                    ("📁 ", Color::LightCyan)
+                let (label, fg) = if e.is_dir {
+                    (
+                        if e.is_parent { "..".to_string() } else { format!("{}/", e.name) },
+                        Color::LightCyan,
+                    )
                 } else {
-                    ("📄 ", Color::White)
+                    (e.name.clone(), Color::White)
                 };
                 let size_str = if e.is_dir {
                     String::new()
@@ -868,8 +879,7 @@ impl ExplorerApp {
                 };
                 items.push(ListItem::new(Line::from(vec![
                     Span::styled(if selected { "▸ " } else { "  " }, Style::default().bg(bg)),
-                    Span::styled(icon, Style::default().bg(bg)),
-                    Span::styled(e.name.clone(), Style::default().fg(fg).bg(bg)),
+                    Span::styled(label, Style::default().fg(fg).bg(bg)),
                     Span::styled(size_str, Style::default().fg(Color::DarkGray).bg(bg)),
                 ])));
             }
@@ -945,4 +955,25 @@ impl ExplorerApp {
             x += w + 1;
         }
     }
+}
+
+/// Strips ANSI CSI escape sequences so raw `preview_file` strings never desync `ratatui` column counts.
+fn strip_ansi_csi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for inner in chars.by_ref() {
+                    if ('@'..='~').contains(&inner) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
