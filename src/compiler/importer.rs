@@ -40,8 +40,11 @@ pub fn import_script(source: &str, is_pwsh: bool) -> String {
         {
             indent = indent.saturating_sub(1);
             let cond = rest
+                .trim()
                 .trim_end_matches('{')
+                .trim()
                 .trim_end_matches("then")
+                .trim()
                 .trim_end_matches(';')
                 .trim();
             out.push(format!(
@@ -62,8 +65,11 @@ pub fn import_script(source: &str, is_pwsh: bool) -> String {
         // Handle `if ...`
         if let Some(rest) = trimmed.strip_prefix("if ") {
             let cond = rest
+                .trim()
                 .trim_end_matches('{')
+                .trim()
                 .trim_end_matches("then")
+                .trim()
                 .trim_end_matches(';')
                 .trim();
             out.push(format!(
