@@ -7,6 +7,7 @@ use hashbrowny::engine::value::Value;
 use hashbrowny::engine::Engine;
 use hashbrowny::grammar::parse_script;
 use hashbrowny::grammar::registry::global_registry;
+use hashbrowny::lsp::run_lsp_stdio;
 use hashbrowny::pkg::{init_project, install_package, publish_package, remove_package};
 use hashbrowny::repl::run_repl;
 use hashbrowny::tui::run_studio;
@@ -100,6 +101,8 @@ enum PkgCommand {
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
     },
+    /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
+    Lsp,
 }
 
 fn main() -> ExitCode {
@@ -160,6 +163,9 @@ fn try_main() -> Result<i32> {
                 } else {
                     print!("{}", compiled);
                 }
+            }
+            PkgCommand::Lsp => {
+                run_lsp_stdio()?;
             }
         }
         return Ok(0);

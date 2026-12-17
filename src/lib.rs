@@ -4,6 +4,7 @@ pub mod builders;
 pub mod compiler;
 pub mod engine;
 pub mod grammar;
+pub mod lsp;
 pub mod os;
 pub mod pkg;
 pub mod repl;
