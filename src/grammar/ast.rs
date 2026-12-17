@@ -550,3 +550,13 @@ pub enum Expr {
         right: Box<Expr>,
     },
 }
+
+/// Extracts a static string literal from simple constant expressions.
+pub fn expr_literal_string(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::InterpolatedString(s) | Expr::RawString(s) | Expr::BareWord(s) | Expr::Var(s) => {
+            Some(s.clone())
+        }
+        _ => None,
+    }
+}

@@ -2,6 +2,9 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser as ClapParser, Subcommand};
+use hashbrowny::compiler::bundler::{
+    bundle_script, read_embedded_bundle_from_current_exe, EmbeddedBundle,
+};
 use hashbrowny::compiler::{compile_program, compile_source, TargetShell};
 use hashbrowny::engine::debug::ExecutionMode;
 use hashbrowny::engine::value::Value;
@@ -110,6 +113,14 @@ enum PkgCommand {
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
     },
+    /// Bundle a `.hsb` script and its modules/plugins into a standalone executable binary
+    Bundle {
+        /// Path to the `.hsb` script to bundle
+        script: PathBuf,
+        /// Output path for the standalone executable
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+    },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
     /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
@@ -130,6 +141,10 @@ fn main() -> ExitCode {
 }
 
 fn try_main() -> Result<i32> {
+    if let Some(bundle) = read_embedded_bundle_from_current_exe()? {
+        return run_embedded_bundle(bundle);
+    }
+
     let cli = Cli::parse();
 
     if cli.dump_registry {
@@ -177,6 +192,10 @@ fn try_main() -> Result<i32> {
                 } else {
                     print!("{}", compiled);
                 }
+            }
+            PkgCommand::Bundle { script, output } => {
+                let bundled = bundle_script(&script, &output)?;
+                println!("Bundled standalone executable at {}", bundled.display());
             }
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;
@@ -311,4 +330,50 @@ fn maybe_emit_transpiled(
         return Ok(true);
     }
     Ok(false)
+}
+
+fn run_embedded_bundle(bundle: EmbeddedBundle) -> Result<i32> {
+    let mut engine = Engine::new();
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(exe_name) = argv.first() {
+        engine.set_var("ARG0".to_string(), Value::String(exe_name.clone()));
+    }
+    let mut arg_values = Vec::new();
+    for (idx, a) in argv.iter().skip(1).enumerate() {
+        engine.set_var(format!("ARG{}", idx + 1), Value::String(a.clone()));
+        arg_values.push(Value::String(a.clone()));
+    }
+    engine.set_var("ARGS".to_string(), Value::List(arg_values));
+
+    // Materialize embedded modules into an isolated temp directory if any are present
+    let _temp_pkgs_guard = if !bundle.modules.is_empty() {
+        let dir = std::env::temp_dir().join(format!("hsb-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (mod_name, m) in &bundle.modules {
+            let mod_dir = dir.join(mod_name);
+            fs::create_dir_all(&mod_dir)?;
+            let manifest = format!(
+                "[package]\nname = \"{}\"\nversion = \"1.0.0\"\nentry = \"{}\"\n",
+                mod_name, m.entry_file
+            );
+            fs::write(mod_dir.join("hashbrowny.toml"), manifest)?;
+            fs::write(mod_dir.join(&m.entry_file), &m.bytes)?;
+        }
+        std::env::set_var("HSB_PACKAGES_DIR", &dir);
+        Some(dir)
+    } else {
+        None
+    };
+
+    let program = parse_script(&bundle.entry_source)
+        .with_context(|| format!("Syntax error in bundled '{}'", bundle.entry_name))?;
+    engine.install_signal_handlers()?;
+    let code = engine.execute_program(&program)?;
+    engine.run_exit_trap()?;
+
+    if let Some(dir) = _temp_pkgs_guard {
+        std::env::remove_var("HSB_PACKAGES_DIR");
+        let _ = fs::remove_dir_all(dir);
+    }
+    Ok(code)
 }

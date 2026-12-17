@@ -3,6 +3,8 @@
 //! Deterministically lowers Hashbrowny's structured English AST ([`Program`]) into
 //! clean, readable, dependency-free POSIX Bash, Zsh, or PowerShell scripts.
 
+pub mod bundler;
+
 use crate::grammar::ast::*;
 use crate::grammar::parse_script;
 use anyhow::{bail, Result};

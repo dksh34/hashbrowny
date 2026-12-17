@@ -493,7 +493,7 @@ pub fn list_installed_modules(cwd: &Path) -> Vec<String> {
     set.into_iter().collect()
 }
 
-fn read_manifest(path: &Path) -> Result<PackageManifest> {
+pub fn read_manifest(path: &Path) -> Result<PackageManifest> {
     let raw = fs::read_to_string(path)?;
     toml::from_str(&raw).with_context(|| format!("Invalid TOML in '{}'", path.display()))
 }

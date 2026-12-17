@@ -12,9 +12,14 @@
 
 use crate::engine::value::{format_records_table, StreamRecord, Value};
 use anyhow::{anyhow, bail, Context, Result};
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use rand::rngs::OsRng;
+use rand::RngCore;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -953,28 +958,123 @@ pub fn vault_path() -> PathBuf {
         .join("vault.db")
 }
 
-fn xor_hex_encode(input: &str) -> String {
-    let key = b"Hashbrowny-Vault-v2";
-    let mut out = String::with_capacity(input.len() * 2);
-    for (i, b) in input.as_bytes().iter().enumerate() {
-        let x = b ^ key[i % key.len()];
-        out.push_str(&format!("{:02x}", x));
+fn aead_vault_cipher() -> ChaCha20Poly1305 {
+    let mut hasher = Sha256::new();
+    if let Ok(k) = std::env::var("HSB_VAULT_KEY") {
+        hasher.update(k.as_bytes());
+    } else {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "hsb-user".to_string());
+        hasher.update(read_hostname().as_bytes());
+        hasher.update(b":");
+        hasher.update(user.as_bytes());
+        hasher.update(b":hashbrowny-vault-aead-v3");
+    }
+    let digest = hasher.finalize();
+    ChaCha20Poly1305::new_from_slice(&digest).expect("32-byte Sha256 digest matches ChaCha20Poly1305")
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{:02x}", b));
     }
     out
 }
 
-fn xor_hex_decode(hex: &str) -> Result<String> {
+fn hex_decode(hex: &str) -> Result<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
-        bail!("Corrupt secret encoding");
+        bail!("Invalid hex length in encrypted vault payload");
     }
-    let key = b"Hashbrowny-Vault-v2";
     let mut bytes = Vec::with_capacity(hex.len() / 2);
     for i in (0..hex.len()).step_by(2) {
         let b = u8::from_str_radix(&hex[i..i + 2], 16)
-            .map_err(|_| anyhow!("Invalid hex byte in vault"))?;
-        bytes.push(b ^ key[(i / 2) % key.len()]);
+            .map_err(|_| anyhow!("Invalid hex byte in encrypted vault payload"))?;
+        bytes.push(b);
     }
-    String::from_utf8(bytes).map_err(|_| anyhow!("Invalid UTF-8 in vault"))
+    Ok(bytes)
+}
+
+fn encrypt_vault_aead(plaintext: &str) -> Result<String> {
+    let cipher = aead_vault_cipher();
+    let mut nonce_bytes = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|_| anyhow!("Vault AEAD encryption failure"))?;
+    Ok(format!(
+        "aead:{}:{}",
+        hex_encode(&nonce_bytes),
+        hex_encode(&ciphertext)
+    ))
+}
+
+fn decrypt_vault_aead(encoded: &str) -> Result<String> {
+    let rest = encoded
+        .strip_prefix("aead:")
+        .ok_or_else(|| anyhow!("Not an AEAD vault record"))?;
+    let (nonce_hex, ct_hex) = rest
+        .split_once(':')
+        .ok_or_else(|| anyhow!("Malformed AEAD vault entry"))?;
+    let nonce_bytes = hex_decode(nonce_hex)?;
+    if nonce_bytes.len() != 12 {
+        bail!("Invalid AEAD nonce length");
+    }
+    let ct_bytes = hex_decode(ct_hex)?;
+    let cipher = aead_vault_cipher();
+    let pt = cipher
+        .decrypt(Nonce::from_slice(&nonce_bytes), ct_bytes.as_slice())
+        .map_err(|_| anyhow!("Vault AEAD authentication failed (wrong key or tampered vault)"))?;
+    String::from_utf8(pt).map_err(|_| anyhow!("Vault plaintext is not valid UTF-8"))
+}
+
+fn xor_hex_decode(hex: &str) -> Result<String> {
+    let raw = hex_decode(hex)?;
+    let key = b"Hashbrowny-Vault-v2";
+    let mut bytes = Vec::with_capacity(raw.len());
+    for (i, b) in raw.iter().enumerate() {
+        bytes.push(b ^ key[i % key.len()]);
+    }
+    String::from_utf8(bytes).map_err(|_| anyhow!("Invalid UTF-8 in legacy vault"))
+}
+
+/// Computes SHA-256 hex digest of a file via buffered streaming reads.
+pub fn hash_file_sha256(path: &Path) -> Result<String> {
+    let f = File::open(path)
+        .with_context(|| format!("Failed to open '{}' for hashing", path.display()))?;
+    let mut reader = BufReader::new(f);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
+}
+
+/// Computes lowercase hex SHA-256 digest of a UTF-8 string.
+pub fn hash_text_sha256(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hex_encode(&hasher.finalize())
+}
+
+/// Generates a cryptographically random URL-safe secret token using `OsRng`.
+pub fn generate_secret(length: usize) -> String {
+    const ALPHABET: &[u8] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    let len = length.clamp(1, 4096);
+    let mut bytes = vec![0u8; len];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
+        .into_iter()
+        .map(|b| ALPHABET[(b as usize) % ALPHABET.len()] as char)
+        .collect()
 }
 
 fn should_use_file_vault() -> bool {
@@ -1013,7 +1113,7 @@ pub fn save_secret(key: &str, value: &str) -> Result<()> {
 
     let path = vault_path();
     let mut map = load_vault_map(&path)?;
-    map.insert(key.to_string(), xor_hex_encode(value));
+    map.insert(key.to_string(), encrypt_vault_aead(value)?);
     save_vault_map(&path, &map)
 }
 
@@ -1046,11 +1146,22 @@ pub fn read_secret(key: &str) -> Result<String> {
     }
 
     let path = vault_path();
-    let map = load_vault_map(&path)?;
+    let mut map = load_vault_map(&path)?;
     let enc = map
         .get(key)
-        .ok_or_else(|| anyhow!("Secret '{}' not found in vault", key))?;
-    xor_hex_decode(enc)
+        .ok_or_else(|| anyhow!("Secret '{}' not found in vault", key))?
+        .clone();
+    if enc.starts_with("aead:") {
+        decrypt_vault_aead(&enc)
+    } else {
+        // Seamless v2 -> v3 migration onto authenticated ChaCha20-Poly1305
+        let plaintext = xor_hex_decode(&enc)?;
+        if let Ok(re_enc) = encrypt_vault_aead(&plaintext) {
+            map.insert(key.to_string(), re_enc);
+            let _ = save_vault_map(&path, &map);
+        }
+        Ok(plaintext)
+    }
 }
 
 pub fn delete_secret(key: &str) -> Result<bool> {
