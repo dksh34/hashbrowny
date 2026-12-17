@@ -5,6 +5,7 @@ use clap::{Parser as ClapParser, Subcommand};
 use hashbrowny::compiler::bundler::{
     bundle_script, read_embedded_bundle_from_current_exe, EmbeddedBundle,
 };
+use hashbrowny::compiler::importer::{import_script, translate_command};
 use hashbrowny::compiler::{compile_program, compile_source, TargetShell};
 use hashbrowny::engine::debug::ExecutionMode;
 use hashbrowny::engine::value::Value;
@@ -121,6 +122,19 @@ enum PkgCommand {
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
     },
+    /// Reverse-translate a single Bash, Zsh, or PowerShell command into pure English
+    Translate {
+        /// Shell command string to translate
+        command: String,
+    },
+    /// Import an existing `.sh`, `.zsh`, or `.ps1` script into pure-English Hashbrowny (`.hsb`)
+    Import {
+        /// Path to the `.sh` or `.ps1` script to import
+        script: PathBuf,
+        /// Optional output `.hsb` path (prints to stdout when omitted)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+    },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
     /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
@@ -196,6 +210,24 @@ fn try_main() -> Result<i32> {
             PkgCommand::Bundle { script, output } => {
                 let bundled = bundle_script(&script, &output)?;
                 println!("Bundled standalone executable at {}", bundled.display());
+            }
+            PkgCommand::Translate { command } => {
+                println!("{}", translate_command(&command));
+            }
+            PkgCommand::Import { script, output } => {
+                let raw = fs::read_to_string(&script)
+                    .with_context(|| format!("Failed to read '{}'", script.display()))?;
+                let is_pwsh = script
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("ps1"));
+                let imported = import_script(&raw, is_pwsh);
+                if let Some(out_path) = output {
+                    fs::write(&out_path, &imported)?;
+                    println!("Imported '{}' -> '{}'", script.display(), out_path.display());
+                } else {
+                    print!("{}", imported);
+                }
             }
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;

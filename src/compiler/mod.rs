@@ -5,6 +5,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod bundler;
+pub mod importer;
 
 use crate::grammar::ast::*;
 use crate::grammar::parse_script;
