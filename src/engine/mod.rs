@@ -804,6 +804,23 @@ impl Engine {
                 let val = crate::builders::universal_os::read_secret(&k)?;
                 Ok(Value::String(val))
             }
+            Expr::HashFile(path) => {
+                let p = self.resolve_path_expr(path)?;
+                let hex = crate::builders::universal_os::hash_file_sha256(&p)?;
+                Ok(Value::String(hex))
+            }
+            Expr::HashText(text) => {
+                let s = self.eval_arg_single(text)?;
+                let hex = crate::builders::universal_os::hash_text_sha256(&s);
+                Ok(Value::String(hex))
+            }
+            Expr::GenerateSecret(len_opt) => {
+                let len = match len_opt {
+                    Some(e) => self.eval_expr(e)?.as_int()?.max(1) as usize,
+                    None => 32,
+                };
+                Ok(Value::String(crate::builders::universal_os::generate_secret(len)))
+            }
             Expr::PasteClipboard => {
                 let text = crate::builders::clipboard::paste_from_clipboard()?;
                 Ok(Value::String(text))

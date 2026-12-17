@@ -296,6 +296,23 @@ impl Parser {
         self.expect_word_ci("set")?;
         self.skip_fillers();
 
+        // `set hostname to "<name>"`
+        if self.peek_word_ci("hostname") && self.peek_n_word_ci(1, "to") {
+            self.advance();
+            self.advance();
+            let name = self.parse_arg_expr()?;
+            return Ok(Statement::CommandChain(CommandChain {
+                first: Pipeline {
+                    stages: vec![SingleCommand {
+                        kind: CommandKind::SetHostname { name },
+                        redirections: Vec::new(),
+                    }],
+                },
+                rest: Vec::new(),
+                in_background: false,
+            }));
+        }
+
         // `set json|yaml|toml|data "<path>" in "<file>" to <val>`
         if (self.peek_word_ci("json")
             || self.peek_word_ci("yaml")
@@ -1041,6 +1058,63 @@ impl Parser {
                     self.advance();
                     return Ok(CommandKind::ShowOpenPorts);
                 }
+                if self.consume_word_ci("details") {
+                    let _ = self.consume_word_ci("for");
+                    let _ = self.consume_word_ci("of");
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ShowDetails { path });
+                }
+                if self.peek_word_ci("folder") && self.peek_n_word_ci(1, "size") {
+                    self.advance();
+                    self.advance();
+                    let _ = self.consume_word_ci("of");
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ShowFolderSize { path });
+                }
+                if self.peek_word_ci("network") && self.peek_n_word_ci(1, "interfaces") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowNetworkInterfaces);
+                }
+                if self.peek_word_ci("current") && self.peek_n_word_ci(1, "user") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowCurrentUser);
+                }
+                if self.peek_word_ci("system") && self.peek_n_word_ci(1, "uptime") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowSystemUptime);
+                }
+                if self.peek_word_ci("kernel") && self.peek_n_word_ci(1, "version") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ShowKernelVersion);
+                }
+                if self.peek_word_ci("repository") && self.peek_n_word_ci(1, "status") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::GitStatus);
+                }
+                if self.peek_word_ci("commit") && self.peek_n_word_ci(1, "history") {
+                    self.advance();
+                    self.advance();
+                    let limit = if self.consume_word_ci("last") {
+                        Some(self.parse_expr()?)
+                    } else if !self.is_command_boundary() {
+                        Some(self.parse_expr()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::GitHistory { limit });
+                }
+                if self.peek_word_ci("logs") {
+                    self.advance();
+                    let _ = self.consume_word_ci("for");
+                    let _ = self.consume_word_ci("container");
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ContainerLogs { name });
+                }
                 let mut values = Vec::new();
                 if !self.is_command_boundary() {
                     values.push(self.parse_expr()?);
@@ -1088,8 +1162,20 @@ impl Parser {
                         ignore_case,
                     });
                 }
-                // `find files [in <dir>] [matching <glob>]`
+                // `find files named "<pattern>" [in "<dir>"]` or `find files [in <dir>] [matching <glob>]`
                 if self.consume_word_ci("files") {
+                    if self.consume_word_ci("named") {
+                        let pattern = self.parse_arg_expr()?;
+                        let mut directory = None;
+                        if (self.peek_word_ci("in") || self.peek_word_ci("inside"))
+                            && !self.is_in_background_clause()
+                        {
+                            self.advance();
+                            self.skip_fillers();
+                            directory = Some(self.parse_arg_expr()?);
+                        }
+                        return Ok(CommandKind::FindFilesNamed { pattern, directory });
+                    }
                     return self.parse_list_files_tail();
                 }
                 self.pos = saved;
@@ -1141,6 +1227,16 @@ impl Parser {
                     None
                 };
                 Ok(CommandKind::GetEventLogs { filter })
+            }
+            "get" if self.peek_n_word_ci(1, "rows") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("from");
+                let _ = self.consume_word_ci("database");
+                let db_path = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("table");
+                let table = self.parse_arg_expr()?;
+                Ok(CommandKind::DbGetRows { db_path, table })
             }
 
             // `query json|yaml|toml|data "<path>" in "<file>"`
@@ -1279,7 +1375,7 @@ impl Parser {
                 Ok(CommandKind::Count { mode, source })
             }
 
-            // `read [config key "<path>" | secret "<key>" | [file] "app.log"]`
+            // `read [config key "<path>" | secret "<key>" | spreadsheet "<csv>" | json lines "<jsonl>" | [file] "app.log"]`
             "read" => {
                 self.advance();
                 self.skip_fillers();
@@ -1292,6 +1388,16 @@ impl Parser {
                 if self.consume_word_ci("secret") {
                     let key = self.parse_expr()?;
                     return Ok(CommandKind::ReadSecret { key });
+                }
+                if self.consume_word_ci("spreadsheet") || self.consume_word_ci("csv") {
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ReadSpreadsheet { path });
+                }
+                if self.peek_word_ci("json") && self.peek_n_word_ci(1, "lines") {
+                    self.advance();
+                    self.advance();
+                    let path = self.parse_arg_expr()?;
+                    return Ok(CommandKind::ReadJsonLines { path });
                 }
                 let _ = self.consume_word_ci("file");
                 let path = self.parse_expr()?;
@@ -1378,11 +1484,44 @@ impl Parser {
                     self.advance();
                     return Ok(CommandKind::ListPathEntries);
                 }
+                if self.peek_word_ci("running") && self.peek_n_word_ci(1, "containers") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ListContainers { all: false });
+                }
+                if self.peek_word_ci("all") && self.peek_n_word_ci(1, "containers") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ListContainers { all: true });
+                }
+                if self.peek_word_ci("container") && self.peek_n_word_ci(1, "images") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ListContainerImages);
+                }
                 let _ = self.consume_word_ci("files");
                 self.parse_list_files_tail()
             }
 
-            // `change directory [to <path>]` / `go to <path>`
+            // `change directory [to <path>]` / `change permissions of "<p>" to "<m>"` / `change owner of "<p>" to "<u>"`
+            "change" if self.peek_n_word_ci(1, "permissions") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("of");
+                let path = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let mode = self.parse_arg_expr()?;
+                Ok(CommandKind::ChangePermissions { path, mode })
+            }
+            "change" if self.peek_n_word_ci(1, "owner") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("of");
+                let path = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let owner = self.parse_arg_expr()?;
+                Ok(CommandKind::ChangeOwner { path, owner })
+            }
             "change" if self.peek_n_word_ci(1, "directory") || self.peek_n_word_ci(1, "folder") => {
                 self.advance();
                 self.advance();
@@ -1431,6 +1570,57 @@ impl Parser {
                     let path = self.parse_arg_expr()?;
                     return Ok(CommandKind::CreateFile { path });
                 }
+                if word == "create" && self.consume_word_ci("table") {
+                    let table = self.parse_arg_expr()?;
+                    self.expect_word_ci("in")?;
+                    let _ = self.consume_word_ci("database");
+                    let db_path = self.parse_arg_expr()?;
+                    let _ = self.consume_word_ci("with");
+                    let _ = self.consume_word_ci("columns");
+                    let mut columns = Vec::new();
+                    if matches!(self.peek().kind, TokenKind::LBracket) {
+                        if let Expr::List(items) = self.parse_expr()? {
+                            for item in items {
+                                if let Some(s) = crate::grammar::ast::expr_literal_string(&item) {
+                                    columns.push(s);
+                                }
+                            }
+                        }
+                    } else {
+                        let mut cur_parts = Vec::new();
+                        while !self.is_command_boundary() {
+                            if matches!(self.peek().kind, TokenKind::Comma) {
+                                self.advance();
+                                if !cur_parts.is_empty() {
+                                    columns.push(cur_parts.join(" "));
+                                    cur_parts.clear();
+                                }
+                                continue;
+                            }
+                            let tok_str = match &self.peek().kind {
+                                TokenKind::DoubleString(s) | TokenKind::SingleString(s) | TokenKind::Word(s) => {
+                                    let v = s.clone();
+                                    self.advance();
+                                    v
+                                }
+                                _ => break,
+                            };
+                            cur_parts.push(tok_str);
+                        }
+                        if !cur_parts.is_empty() {
+                            columns.push(cur_parts.join(" "));
+                        }
+                    }
+                    return Ok(CommandKind::DbCreateTable {
+                        table,
+                        db_path,
+                        columns,
+                    });
+                }
+                if word == "create" && self.consume_word_ci("branch") {
+                    let name = self.parse_arg_expr()?;
+                    return Ok(CommandKind::GitCreateBranch { name });
+                }
                 if word == "make" {
                     if let Ok(path) = self.parse_arg_expr() {
                         if self.consume_word_ci("executable") {
@@ -1477,16 +1667,40 @@ impl Parser {
                 Ok(CommandKind::LogEvent { message, level })
             }
 
-            // `save secret "<key>" as "<val>"`
-            "save" if self.peek_n_word_ci(1, "secret") => {
+            // `save secret "<key>" as "<val>"` | `save as spreadsheet "<p>"` | `save as json lines "<p>"` | `save all changes with message "<m>"`
+            "save" => {
                 self.advance();
-                self.advance();
-                let key = self.parse_arg_expr()?;
-                if !self.consume_word_ci("as") && !self.consume_word_ci("to") {
-                    bail!("Expected 'as' or 'to' after secret name in 'save secret'");
+                self.skip_fillers();
+                if self.consume_word_ci("secret") {
+                    let key = self.parse_arg_expr()?;
+                    if !self.consume_word_ci("as") && !self.consume_word_ci("to") {
+                        bail!("Expected 'as' or 'to' after secret name in 'save secret'");
+                    }
+                    let value = self.parse_expr()?;
+                    return Ok(CommandKind::SaveSecret { key, value });
                 }
-                let value = self.parse_expr()?;
-                Ok(CommandKind::SaveSecret { key, value })
+                if self.consume_word_ci("as") {
+                    self.skip_fillers();
+                    if self.consume_word_ci("spreadsheet") || self.consume_word_ci("csv") {
+                        let path = self.parse_arg_expr()?;
+                        return Ok(CommandKind::SaveSpreadsheet { path });
+                    }
+                    if self.peek_word_ci("json") && self.peek_n_word_ci(1, "lines") {
+                        self.advance();
+                        self.advance();
+                        let path = self.parse_arg_expr()?;
+                        return Ok(CommandKind::SaveJsonLines { path });
+                    }
+                    bail!("Expected 'spreadsheet' or 'json lines' after 'save as'");
+                }
+                if self.consume_word_ci("all") {
+                    let _ = self.consume_word_ci("changes");
+                    let _ = self.consume_word_ci("with");
+                    let _ = self.consume_word_ci("message");
+                    let message = self.parse_expr()?;
+                    return Ok(CommandKind::GitSaveAll { message });
+                }
+                bail!("Expected 'secret', 'as spreadsheet', 'as json lines', or 'all changes' after 'save'")
             }
 
             // `trash "<path>"` | `empty trash`
@@ -1534,6 +1748,28 @@ impl Parser {
                 if self.consume_word_ci("secret") {
                     let key = self.parse_arg_expr()?;
                     return Ok(CommandKind::DeleteSecret { key });
+                }
+                if self.peek_word_ci("duplicate") && self.peek_n_word_ci(1, "lines") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::UniqueLines);
+                }
+                if word == "delete" && self.consume_word_ci("rows") {
+                    let _ = self.consume_word_ci("from");
+                    let _ = self.consume_word_ci("database");
+                    let db_path = self.parse_arg_expr()?;
+                    let _ = self.consume_word_ci("table");
+                    let table = self.parse_arg_expr()?;
+                    let filter = if self.consume_word_ci("where") {
+                        Some(self.parse_where_clause_parts()?)
+                    } else {
+                        None
+                    };
+                    return Ok(CommandKind::DbDeleteRows {
+                        db_path,
+                        table,
+                        filter,
+                    });
                 }
                 if self.consume_word_ci("package") {
                     let target = self.parse_arg_expr()?;
@@ -1634,7 +1870,7 @@ impl Parser {
                 Ok(CommandKind::UnscheduleTask { name })
             }
 
-            // `fetch json from "<url>"`
+            // `fetch json from "<url>"` | `fetch "<remote>" from [remote] server "<host>" to "<local>"`
             "fetch" if self.peek_n_word_ci(1, "json") => {
                 self.advance();
                 self.advance();
@@ -1642,15 +1878,56 @@ impl Parser {
                 let url = self.parse_arg_expr()?;
                 Ok(CommandKind::FetchJson { url })
             }
+            "fetch" => {
+                self.advance();
+                let remote_path = self.parse_arg_expr()?;
+                self.expect_word_ci("from")?;
+                let _ = self.consume_word_ci("remote");
+                self.expect_word_ci("server")?;
+                let host = self.parse_arg_expr()?;
+                let mut port = None;
+                let mut key = None;
+                loop {
+                    if self.consume_word_ci("port") {
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("using") {
+                        let _ = self.consume_word_ci("key");
+                        key = Some(self.parse_arg_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                self.expect_word_ci("to")?;
+                let local = self.parse_arg_expr()?;
+                Ok(CommandKind::RemoteFetch {
+                    remote_path,
+                    host,
+                    local,
+                    port,
+                    key,
+                })
+            }
 
-            // `download "<url>" to "<path>"`
+            // `download "<url>" to "<path>"` | `download latest changes`
             "download" => {
                 self.advance();
                 self.skip_fillers();
+                if self.peek_word_ci("latest") && self.peek_n_word_ci(1, "changes") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::GitDownload);
+                }
                 let url = self.parse_arg_expr()?;
                 self.expect_word_ci("to")?;
                 let dest = self.parse_arg_expr()?;
                 Ok(CommandKind::DownloadFile { url, dest })
+            }
+
+            // `upload changes`
+            "upload" if self.peek_n_word_ci(1, "changes") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::GitUpload)
             }
 
             // `compress "<src>" to "<dest.zip|tar.gz>"`
@@ -1882,6 +2159,335 @@ impl Parser {
                     action: ServiceAction::Status,
                     service,
                 })
+            }
+            "check" if self.peek_n_word_ci(1, "connection") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("to");
+                let host = self.parse_arg_expr()?;
+                let count = if self.consume_word_ci("count") {
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::CheckConnection { host, count })
+            }
+            "start" if self.peek_n_word_ci(1, "container") => {
+                self.advance();
+                self.advance();
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::StartContainer { name })
+            }
+            "stop" if self.peek_n_word_ci(1, "container") => {
+                self.advance();
+                self.advance();
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::StopContainer { name })
+            }
+            // `compare files "<p1>" and "<p2>"`
+            "compare" => {
+                self.advance();
+                self.skip_fillers();
+                let _ = self.consume_word_ci("files");
+                let left = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("and");
+                let _ = self.consume_word_ci("with");
+                let right = self.parse_arg_expr()?;
+                Ok(CommandKind::CompareFiles { left, right })
+            }
+            // `reverse lines`
+            "reverse" => {
+                self.advance();
+                let _ = self.consume_word_ci("lines");
+                Ok(CommandKind::ReverseLines)
+            }
+            // `number lines`
+            "number" => {
+                self.advance();
+                let _ = self.consume_word_ci("lines");
+                Ok(CommandKind::NumberLines)
+            }
+            // `convert to uppercase` | `convert to lowercase`
+            "convert" => {
+                self.advance();
+                let _ = self.consume_word_ci("to");
+                let uppercase = if self.consume_word_ci("uppercase") || self.consume_word_ci("upper") {
+                    true
+                } else {
+                    let _ = self.consume_word_ci("lowercase");
+                    let _ = self.consume_word_ci("lower");
+                    false
+                };
+                Ok(CommandKind::ConvertCase { uppercase })
+            }
+            // `split by "<delim>" taking column <N>`
+            "split" => {
+                self.advance();
+                let _ = self.consume_word_ci("by");
+                let delimiter = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("taking");
+                let _ = self.consume_word_ci("column");
+                let _ = self.consume_word_ci("field");
+                let column = self.parse_expr()?;
+                Ok(CommandKind::SplitColumn { delimiter, column })
+            }
+            // `join lines with "<sep>"`
+            "join" => {
+                self.advance();
+                let _ = self.consume_word_ci("lines");
+                let _ = self.consume_word_ci("with");
+                let separator = self.parse_arg_expr()?;
+                Ok(CommandKind::JoinLines { separator })
+            }
+            // `trace route to "<host>"`
+            "trace" if self.peek_n_word_ci(1, "route") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("to");
+                let host = self.parse_arg_expr()?;
+                Ok(CommandKind::TraceRoute { host })
+            }
+            // `lookup domain "<domain>"`
+            "lookup" => {
+                self.advance();
+                let _ = self.consume_word_ci("domain");
+                let domain = self.parse_arg_expr()?;
+                Ok(CommandKind::LookupDomain { domain })
+            }
+            // `test port <N> on "<host>"`
+            "test" if self.peek_n_word_ci(1, "port") => {
+                self.advance();
+                self.advance();
+                let port = self.parse_expr()?;
+                self.expect_word_ci("on")?;
+                let host = self.parse_arg_expr()?;
+                Ok(CommandKind::TestPort { port, host })
+            }
+            // `how do i "<query>"`
+            "how" if self.peek_n_word_ci(1, "do") && self.peek_n_word_ci(2, "i") => {
+                self.advance();
+                self.advance();
+                self.advance();
+                let query = self.parse_arg_expr()?;
+                Ok(CommandKind::HowDoI { query })
+            }
+            // `group by <field>`
+            "group" if self.peek_n_word_ci(1, "by") => {
+                self.advance();
+                self.advance();
+                let field = self.expect_ident()?;
+                Ok(CommandKind::GroupByField { field })
+            }
+            // `calculate <sum|average|minimum|maximum|count> of <field> [grouped by <field>]`
+            "calculate" => {
+                self.advance();
+                let func_word = self.expect_ident()?.to_ascii_lowercase();
+                let func = match func_word.as_str() {
+                    "sum" | "total" => AggFunc::Sum,
+                    "average" | "avg" | "mean" => AggFunc::Average,
+                    "minimum" | "min" => AggFunc::Minimum,
+                    "maximum" | "max" => AggFunc::Maximum,
+                    "count" => AggFunc::Count,
+                    _ => bail!("Unknown aggregation '{}': expected sum, average, minimum, maximum, or count", func_word),
+                };
+                self.expect_word_ci("of")?;
+                let field = self.expect_ident()?;
+                let mut group_by = None;
+                if self.consume_word_ci("grouped") {
+                    self.expect_word_ci("by")?;
+                    group_by = Some(self.expect_ident()?);
+                }
+                Ok(CommandKind::CalculateAgg {
+                    func,
+                    field,
+                    group_by,
+                })
+            }
+            // `insert row <map> into database "<db>" table "<table>"`
+            "insert" if self.peek_n_word_ci(1, "row") => {
+                self.advance();
+                self.advance();
+                let row = self.parse_expr()?;
+                self.expect_word_ci("into")?;
+                let _ = self.consume_word_ci("database");
+                let db_path = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("table");
+                let table = self.parse_arg_expr()?;
+                Ok(CommandKind::DbInsertRow {
+                    row,
+                    db_path,
+                    table,
+                })
+            }
+            // `update rows in database "<db>" table "<table>" setting <col> to <val> [where ...]`
+            "update" if self.peek_n_word_ci(1, "rows") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("in");
+                let _ = self.consume_word_ci("database");
+                let db_path = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("table");
+                let table = self.parse_arg_expr()?;
+                let _ = self.consume_word_ci("setting");
+                let column = self.expect_ident()?;
+                self.expect_word_ci("to")?;
+                let value = self.parse_expr()?;
+                let filter = if self.consume_word_ci("where") {
+                    Some(self.parse_where_clause_parts()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::DbUpdateRows {
+                    db_path,
+                    table,
+                    column,
+                    value,
+                    filter,
+                })
+            }
+            // `switch to branch "<name>"`
+            "switch" => {
+                self.advance();
+                let _ = self.consume_word_ci("to");
+                self.expect_word_ci("branch")?;
+                let name = self.parse_arg_expr()?;
+                Ok(CommandKind::GitSwitchBranch { name })
+            }
+            // `on remote server "<host>" [port <N>] [using key "<k>"] run "<cmd>"`
+            // `on all servers in <list> [port <N>] [using key "<k>"] run "<cmd>"`
+            "on" if self.peek_n_word_ci(1, "remote") || self.peek_n_word_ci(1, "all") => {
+                self.advance();
+                let is_fleet = self.consume_word_ci("all");
+                if is_fleet {
+                    let _ = self.consume_word_ci("servers");
+                    self.expect_word_ci("in")?;
+                    let hosts = self.parse_expr()?;
+                    let mut port = None;
+                    let mut key = None;
+                    loop {
+                        if self.consume_word_ci("port") {
+                            port = Some(self.parse_expr()?);
+                        } else if self.consume_word_ci("using") {
+                            let _ = self.consume_word_ci("key");
+                            key = Some(self.parse_arg_expr()?);
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect_word_ci("run")?;
+                    let command = self.parse_arg_expr()?;
+                    Ok(CommandKind::RemoteFleetRun {
+                        hosts,
+                        port,
+                        key,
+                        command,
+                    })
+                } else {
+                    self.expect_word_ci("remote")?;
+                    self.expect_word_ci("server")?;
+                    let host = self.parse_arg_expr()?;
+                    let mut port = None;
+                    let mut key = None;
+                    loop {
+                        if self.consume_word_ci("port") {
+                            port = Some(self.parse_expr()?);
+                        } else if self.consume_word_ci("using") {
+                            let _ = self.consume_word_ci("key");
+                            key = Some(self.parse_arg_expr()?);
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect_word_ci("run")?;
+                    let command = self.parse_arg_expr()?;
+                    Ok(CommandKind::RemoteRun {
+                        host,
+                        port,
+                        key,
+                        command,
+                    })
+                }
+            }
+            // `send "<local>" to remote server "<host>" [port <N>] [using key "<k>"] at "<remote>"`
+            "send" => {
+                self.advance();
+                let local = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let _ = self.consume_word_ci("remote");
+                self.expect_word_ci("server")?;
+                let host = self.parse_arg_expr()?;
+                let mut port = None;
+                let mut key = None;
+                loop {
+                    if self.consume_word_ci("port") {
+                        port = Some(self.parse_expr()?);
+                    } else if self.consume_word_ci("using") {
+                        let _ = self.consume_word_ci("key");
+                        key = Some(self.parse_arg_expr()?);
+                    } else {
+                        break;
+                    }
+                }
+                self.expect_word_ci("at")?;
+                let remote_path = self.parse_arg_expr()?;
+                Ok(CommandKind::RemoteSend {
+                    local,
+                    host,
+                    remote_path,
+                    port,
+                    key,
+                })
+            }
+            // `watch folder "<dir>" [matching "<glob>"] and whenever files change run "<cmd>"`
+            "watch" if self.peek_n_word_ci(1, "folder") || self.peek_n_word_ci(1, "directory") => {
+                self.advance();
+                self.advance();
+                let dir = self.parse_arg_expr()?;
+                let mut pattern = None;
+                if self.consume_word_ci("matching") {
+                    pattern = Some(self.parse_arg_expr()?);
+                }
+                let _ = self.consume_word_ci("and");
+                let _ = self.consume_word_ci("whenever");
+                let _ = self.consume_word_ci("files");
+                let _ = self.consume_word_ci("change");
+                self.expect_word_ci("run")?;
+                let command = self.parse_arg_expr()?;
+                Ok(CommandKind::WatchFolder {
+                    dir,
+                    pattern,
+                    command,
+                })
+            }
+            // `hash file "<path>" [with sha256]` | `hash text "<str>" [with sha256]`
+            "hash" => {
+                self.advance();
+                let is_file = if self.consume_word_ci("file") {
+                    true
+                } else {
+                    let _ = self.consume_word_ci("text");
+                    false
+                };
+                let target = self.parse_arg_expr()?;
+                if self.consume_word_ci("with") {
+                    let _ = self.consume_word_ci("sha256");
+                }
+                if is_file {
+                    Ok(CommandKind::HashFile { path: target })
+                } else {
+                    Ok(CommandKind::HashText { text: target })
+                }
+            }
+            // `generate secret [length <N>]`
+            "generate" if self.peek_n_word_ci(1, "secret") => {
+                self.advance();
+                self.advance();
+                let length = if self.consume_word_ci("length") {
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::GenerateSecret { length })
             }
             // `stop process on port <N>`
             "stop" if self.peek_n_word_ci(1, "process") => {
@@ -2399,6 +3005,36 @@ impl Parser {
                         self.advance();
                         let url = self.parse_expr()?;
                         Ok(Expr::FetchJson(Box::new(url)))
+                    }
+                    // `hash file "<path>" [with sha256]` / `hash text "<str>" [with sha256]` in expression position
+                    "hash" if self.peek_n_word_ci(1, "file") || self.peek_n_word_ci(1, "text") => {
+                        self.advance();
+                        let is_file = if self.consume_word_ci("file") {
+                            true
+                        } else {
+                            self.advance();
+                            false
+                        };
+                        let arg = self.parse_arg_expr()?;
+                        if self.consume_word_ci("with") {
+                            let _ = self.consume_word_ci("sha256");
+                        }
+                        if is_file {
+                            Ok(Expr::HashFile(Box::new(arg)))
+                        } else {
+                            Ok(Expr::HashText(Box::new(arg)))
+                        }
+                    }
+                    // `generate secret [length <N>]` in expression position
+                    "generate" if self.peek_n_word_ci(1, "secret") => {
+                        self.advance();
+                        self.advance();
+                        let len = if self.consume_word_ci("length") {
+                            Some(Box::new(self.parse_expr()?))
+                        } else {
+                            None
+                        };
+                        Ok(Expr::GenerateSecret(len))
                     }
                     // `last exit code`
                     "last"

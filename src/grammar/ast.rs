@@ -1,5 +1,7 @@
 //! Abstract Syntax Tree (`src/grammar/ast.rs`) for Hashbrowny (`.hsb`)
 
+pub use crate::builders::data::AggFunc;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub statements: Vec<Statement>,
@@ -418,6 +420,234 @@ pub enum CommandKind {
         path: Expr,
         args: Vec<Expr>,
     },
+    /// v3 Pure-English Terminal Dictionary:
+    /// `show details for "<path>"`
+    ShowDetails {
+        path: Expr,
+    },
+    /// `compare files "<path1>" and "<path2>"`
+    CompareFiles {
+        left: Expr,
+        right: Expr,
+    },
+    /// `change permissions of "<path>" to "<mode_words>"`
+    ChangePermissions {
+        path: Expr,
+        mode: Expr,
+    },
+    /// `change owner of "<path>" to "<user>"`
+    ChangeOwner {
+        path: Expr,
+        owner: Expr,
+    },
+    /// `find files named "<pattern>" [in "<dir>"]`
+    FindFilesNamed {
+        pattern: Expr,
+        directory: Option<Expr>,
+    },
+    /// `show folder size of "<dir>"`
+    ShowFolderSize {
+        path: Expr,
+    },
+    /// `reverse lines`
+    ReverseLines,
+    /// `number lines`
+    NumberLines,
+    /// `convert to uppercase` / `convert to lowercase`
+    ConvertCase {
+        uppercase: bool,
+    },
+    /// `split by "<delim>" taking column <N>`
+    SplitColumn {
+        delimiter: Expr,
+        column: Expr,
+    },
+    /// `join lines with "<sep>"`
+    JoinLines {
+        separator: Expr,
+    },
+    /// `check connection to "<host>" [count <N>]`
+    CheckConnection {
+        host: Expr,
+        count: Option<Expr>,
+    },
+    /// `trace route to "<host>"`
+    TraceRoute {
+        host: Expr,
+    },
+    /// `lookup domain "<domain>"`
+    LookupDomain {
+        domain: Expr,
+    },
+    /// `show network interfaces`
+    ShowNetworkInterfaces,
+    /// `test port <N> on "<host>"`
+    TestPort {
+        port: Expr,
+        host: Expr,
+    },
+    /// `show current user`
+    ShowCurrentUser,
+    /// `show system uptime`
+    ShowSystemUptime,
+    /// `show kernel version`
+    ShowKernelVersion,
+    /// `set hostname to "<name>"`
+    SetHostname {
+        name: Expr,
+    },
+    /// `how do i "<query>"`
+    HowDoI {
+        query: Expr,
+    },
+    /// v3 Spreadsheets & SQLite Databases:
+    /// `read spreadsheet "<file.csv>"`
+    ReadSpreadsheet {
+        path: Expr,
+    },
+    /// `save as spreadsheet "<file.csv>"`
+    SaveSpreadsheet {
+        path: Expr,
+    },
+    /// `read json lines "<file.jsonl>"`
+    ReadJsonLines {
+        path: Expr,
+    },
+    /// `save as json lines "<file.jsonl>"`
+    SaveJsonLines {
+        path: Expr,
+    },
+    /// `group by <field>`
+    GroupByField {
+        field: String,
+    },
+    /// `calculate <sum|average|minimum|maximum|count> of <field> [grouped by <field>]`
+    CalculateAgg {
+        func: AggFunc,
+        field: String,
+        group_by: Option<String>,
+    },
+    /// `create table "<table>" in database "<db>" with columns ...`
+    DbCreateTable {
+        table: Expr,
+        db_path: Expr,
+        columns: Vec<String>,
+    },
+    /// `insert row <map> into database "<db>" table "<table>"`
+    DbInsertRow {
+        row: Expr,
+        db_path: Expr,
+        table: Expr,
+    },
+    /// `get rows from database "<db>" table "<table>"`
+    DbGetRows {
+        db_path: Expr,
+        table: Expr,
+    },
+    /// `update rows in database "<db>" table "<table>" setting <col> to <val> [where ...]`
+    DbUpdateRows {
+        db_path: Expr,
+        table: Expr,
+        column: String,
+        value: Expr,
+        filter: Option<(String, CompareOp, Expr)>,
+    },
+    /// `delete rows from database "<db>" table "<table>" [where ...]`
+    DbDeleteRows {
+        db_path: Expr,
+        table: Expr,
+        filter: Option<(String, CompareOp, Expr)>,
+    },
+    /// v3 Git, Containers, Remote Servers & Watcher:
+    /// `show repository status`
+    GitStatus,
+    /// `save all changes with message "<msg>"`
+    GitSaveAll {
+        message: Expr,
+    },
+    /// `upload changes`
+    GitUpload,
+    /// `download latest changes`
+    GitDownload,
+    /// `create branch "<name>"`
+    GitCreateBranch {
+        name: Expr,
+    },
+    /// `switch to branch "<name>"`
+    GitSwitchBranch {
+        name: Expr,
+    },
+    /// `show commit history [last <N>]`
+    GitHistory {
+        limit: Option<Expr>,
+    },
+    /// `list running containers` / `list all containers`
+    ListContainers {
+        all: bool,
+    },
+    /// `start container "<name>"`
+    StartContainer {
+        name: Expr,
+    },
+    /// `stop container "<name>"`
+    StopContainer {
+        name: Expr,
+    },
+    /// `show logs for container "<name>"`
+    ContainerLogs {
+        name: Expr,
+    },
+    /// `list container images`
+    ListContainerImages,
+    /// `on remote server "<user@host>" [port <N>] [using key "<path>"] run "<cmd>"`
+    RemoteRun {
+        host: Expr,
+        port: Option<Expr>,
+        key: Option<Expr>,
+        command: Expr,
+    },
+    /// `on all servers in <list> [port <N>] [using key "<path>"] run "<cmd>"`
+    RemoteFleetRun {
+        hosts: Expr,
+        port: Option<Expr>,
+        key: Option<Expr>,
+        command: Expr,
+    },
+    /// `send "<local>" to remote server "<host>" at "<remote>"`
+    RemoteSend {
+        local: Expr,
+        host: Expr,
+        remote_path: Expr,
+        port: Option<Expr>,
+        key: Option<Expr>,
+    },
+    /// `fetch "<remote>" from remote server "<host>" to "<local>"`
+    RemoteFetch {
+        remote_path: Expr,
+        host: Expr,
+        local: Expr,
+        port: Option<Expr>,
+        key: Option<Expr>,
+    },
+    /// `watch folder "<dir>" [matching "<glob>"] and whenever files change run "<cmd>"`
+    WatchFolder {
+        dir: Expr,
+        pattern: Option<Expr>,
+        command: Expr,
+    },
+    /// v3 Crypto:
+    /// `hash file "<path>" with sha256`
+    HashFile {
+        path: Expr,
+    },
+    /// `hash text "<str>" with sha256`
+    HashText {
+        text: Expr,
+    },
+    /// `generate secret [length <N>]`
+    GenerateSecret {
+        length: Option<Expr>,
+    },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,
@@ -538,6 +768,12 @@ pub enum Expr {
     },
     /// `read secret "<key>"`
     ReadSecret(Box<Expr>),
+    /// `hash file "<path>" [with sha256]`
+    HashFile(Box<Expr>),
+    /// `hash text "<str>" [with sha256]`
+    HashText(Box<Expr>),
+    /// `generate secret [length <N>]`
+    GenerateSecret(Option<Box<Expr>>),
     /// `paste from clipboard`
     PasteClipboard,
     /// `fetch json from "<url>"`

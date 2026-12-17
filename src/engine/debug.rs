@@ -225,6 +225,27 @@ pub fn is_mutating_command(kind: &CommandKind) -> bool {
             | CommandKind::TrashPath { .. }
             | CommandKind::EmptyTrash
             | CommandKind::RunWasm { .. }
+            | CommandKind::ChangePermissions { .. }
+            | CommandKind::ChangeOwner { .. }
+            | CommandKind::SetHostname { .. }
+            | CommandKind::SaveSpreadsheet { .. }
+            | CommandKind::SaveJsonLines { .. }
+            | CommandKind::DbCreateTable { .. }
+            | CommandKind::DbInsertRow { .. }
+            | CommandKind::DbUpdateRows { .. }
+            | CommandKind::DbDeleteRows { .. }
+            | CommandKind::GitSaveAll { .. }
+            | CommandKind::GitUpload
+            | CommandKind::GitDownload
+            | CommandKind::GitCreateBranch { .. }
+            | CommandKind::GitSwitchBranch { .. }
+            | CommandKind::StartContainer { .. }
+            | CommandKind::StopContainer { .. }
+            | CommandKind::RemoteRun { .. }
+            | CommandKind::RemoteFleetRun { .. }
+            | CommandKind::RemoteSend { .. }
+            | CommandKind::RemoteFetch { .. }
+            | CommandKind::WatchFolder { .. }
             | CommandKind::External { .. }
     )
 }

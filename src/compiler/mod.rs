@@ -784,6 +784,243 @@ fn compile_command_kind(kind: &CommandKind, target: TargetShell) -> String {
                 format!("chmod +x {}", p)
             }
         }
+        CommandKind::ShowDetails { path } => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("Get-Item {}", p)
+            } else {
+                format!("stat {}", p)
+            }
+        }
+        CommandKind::CompareFiles { left, right } => {
+            let l = compile_expr(left, target);
+            let r = compile_expr(right, target);
+            if pwsh {
+                format!("Compare-Object (Get-Content {}) (Get-Content {})", l, r)
+            } else {
+                format!("diff -u {} {}", l, r)
+            }
+        }
+        CommandKind::ChangePermissions { path, mode } => {
+            let p = compile_expr(path, target);
+            let m = compile_expr(mode, target);
+            if pwsh {
+                format!("icacls {} /grant Everyone:F", p)
+            } else {
+                format!("chmod {} {}", m, p)
+            }
+        }
+        CommandKind::ChangeOwner { path, owner } => {
+            let p = compile_expr(path, target);
+            let o = compile_expr(owner, target);
+            if pwsh {
+                format!("icacls {} /setowner {}", p, o)
+            } else {
+                format!("chown {} {}", o, p)
+            }
+        }
+        CommandKind::FindFilesNamed { pattern, directory } => {
+            let pat = compile_expr(pattern, target);
+            let dir = directory
+                .as_ref()
+                .map(|d| compile_expr(d, target))
+                .unwrap_or_else(|| ".".to_string());
+            if pwsh {
+                format!("Get-ChildItem -Recurse -Path {} -Filter {}", dir, pat)
+            } else {
+                format!("find {} -name {}", dir, pat)
+            }
+        }
+        CommandKind::ShowFolderSize { path } => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("(Get-ChildItem -Recurse {} | Measure-Object -Property Length -Sum).Sum", p)
+            } else {
+                format!("du -sh {}", p)
+            }
+        }
+        CommandKind::ReverseLines => {
+            if pwsh {
+                "($input | Sort-Object { -1 })".to_string()
+            } else {
+                "tac".to_string()
+            }
+        }
+        CommandKind::NumberLines => {
+            if pwsh {
+                "$i=0; ForEach-Object { $i++; \"$i`t$_\" }".to_string()
+            } else {
+                "nl -ba".to_string()
+            }
+        }
+        CommandKind::ConvertCase { uppercase } => {
+            if pwsh {
+                if *uppercase {
+                    "ForEach-Object { $_.ToUpperInvariant() }".to_string()
+                } else {
+                    "ForEach-Object { $_.ToLowerInvariant() }".to_string()
+                }
+            } else if *uppercase {
+                "tr '[:lower:]' '[:upper:]'".to_string()
+            } else {
+                "tr '[:upper:]' '[:lower:]'".to_string()
+            }
+        }
+        CommandKind::SplitColumn { delimiter, column } => {
+            let d = compile_expr(delimiter, target);
+            let c = compile_expr(column, target);
+            if pwsh {
+                format!("ForEach-Object {{ ($_ -split {})[({} - 1)] }}", d, c)
+            } else {
+                format!("awk -F{} '{{print ${}}}'", d, c)
+            }
+        }
+        CommandKind::JoinLines { separator } => {
+            let s = compile_expr(separator, target);
+            if pwsh {
+                format!("($input -join {})", s)
+            } else {
+                format!("paste -sd {}", s)
+            }
+        }
+        CommandKind::CheckConnection { host, count } => {
+            let h = compile_expr(host, target);
+            let c = count
+                .as_ref()
+                .map(|x| compile_expr(x, target))
+                .unwrap_or_else(|| "2".to_string());
+            if pwsh {
+                format!("Test-Connection -TargetName {} -Count {}", h, c)
+            } else {
+                format!("ping -c {} {}", c, h)
+            }
+        }
+        CommandKind::TraceRoute { host } => {
+            let h = compile_expr(host, target);
+            if pwsh {
+                format!("tracert {}", h)
+            } else {
+                format!("traceroute {}", h)
+            }
+        }
+        CommandKind::LookupDomain { domain } => {
+            let d = compile_expr(domain, target);
+            if pwsh {
+                format!("Resolve-DnsName {}", d)
+            } else {
+                format!("dig +short {}", d)
+            }
+        }
+        CommandKind::ShowNetworkInterfaces => {
+            if pwsh {
+                "Get-NetIPAddress".to_string()
+            } else {
+                "ip addr".to_string()
+            }
+        }
+        CommandKind::TestPort { port, host } => {
+            let p = compile_expr(port, target);
+            let h = compile_expr(host, target);
+            if pwsh {
+                format!("Test-NetConnection -ComputerName {} -Port {}", h, p)
+            } else {
+                format!("nc -zv {} {}", h, p)
+            }
+        }
+        CommandKind::ShowCurrentUser => {
+            if pwsh {
+                "$env:USERNAME".to_string()
+            } else {
+                "whoami".to_string()
+            }
+        }
+        CommandKind::ShowSystemUptime => {
+            if pwsh {
+                "(Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime".to_string()
+            } else {
+                "uptime".to_string()
+            }
+        }
+        CommandKind::ShowKernelVersion => {
+            if pwsh {
+                "[System.Environment]::OSVersion.VersionString".to_string()
+            } else {
+                "uname -a".to_string()
+            }
+        }
+        CommandKind::SetHostname { name } => {
+            let n = compile_expr(name, target);
+            if pwsh {
+                format!("Rename-Computer -NewName {} -Force", n)
+            } else {
+                format!("hostnamectl set-hostname {}", n)
+            }
+        }
+        CommandKind::ReadSpreadsheet { path } => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("Import-Csv {}", p)
+            } else {
+                format!("cat {}", p)
+            }
+        }
+        CommandKind::SaveSpreadsheet { path } => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("Export-Csv -NoTypeInformation -Path {}", p)
+            } else {
+                format!("tee {}", p)
+            }
+        }
+        CommandKind::GitStatus => "git status".to_string(),
+        CommandKind::GitSaveAll { message } => {
+            format!("git add -A && git commit -m {}", compile_expr(message, target))
+        }
+        CommandKind::GitUpload => "git push".to_string(),
+        CommandKind::GitDownload => "git pull".to_string(),
+        CommandKind::GitCreateBranch { name } => {
+            format!("git checkout -b {}", compile_expr(name, target))
+        }
+        CommandKind::GitSwitchBranch { name } => {
+            format!("git checkout {}", compile_expr(name, target))
+        }
+        CommandKind::GitHistory { limit } => {
+            let n = limit
+                .as_ref()
+                .map(|l| compile_expr(l, target))
+                .unwrap_or_else(|| "10".to_string());
+            format!("git log -n {} --oneline", n)
+        }
+        CommandKind::ListContainers { all } => {
+            if *all {
+                "docker ps -a".to_string()
+            } else {
+                "docker ps".to_string()
+            }
+        }
+        CommandKind::StartContainer { name } => format!("docker start {}", compile_expr(name, target)),
+        CommandKind::StopContainer { name } => format!("docker stop {}", compile_expr(name, target)),
+        CommandKind::ContainerLogs { name } => format!("docker logs {}", compile_expr(name, target)),
+        CommandKind::ListContainerImages => "docker images".to_string(),
+        CommandKind::RemoteRun { host, command, .. } => {
+            format!("ssh {} {}", compile_expr(host, target), compile_expr(command, target))
+        }
+        CommandKind::HashFile { path } => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("(Get-FileHash -Algorithm SHA256 {}).Hash.ToLowerInvariant()", p)
+            } else {
+                format!("sha256sum {} | awk '{{print $1}}'", p)
+            }
+        }
+        CommandKind::HashText { text } => {
+            let t = compile_expr(text, target);
+            if pwsh {
+                format!("([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes({}))) -replace '-', '').ToLowerInvariant()", t)
+            } else {
+                format!("printf '%s' {} | sha256sum | awk '{{print $1}}'", t)
+            }
+        }
         CommandKind::TrashPath { path } => {
             let p = compile_expr(path, target);
             if pwsh {
@@ -1103,6 +1340,33 @@ fn compile_expr(expr: &Expr, target: TargetShell) -> String {
                 format!("(Invoke-RestMethod {})", u)
             } else {
                 format!("$(curl -fsSL {})", u)
+            }
+        }
+        Expr::HashFile(path) => {
+            let p = compile_expr(path, target);
+            if pwsh {
+                format!("(Get-FileHash -Algorithm SHA256 {}).Hash.ToLowerInvariant()", p)
+            } else {
+                format!("$(sha256sum {} | awk '{{print $1}}')", p)
+            }
+        }
+        Expr::HashText(text) => {
+            let t = compile_expr(text, target);
+            if pwsh {
+                format!("$(hsb -c \"hash text {}\")", t)
+            } else {
+                format!("$(printf '%s' {} | sha256sum | awk '{{print $1}}')", t)
+            }
+        }
+        Expr::GenerateSecret(len) => {
+            let n = len
+                .as_ref()
+                .map(|e| compile_expr(e, target))
+                .unwrap_or_else(|| "32".to_string());
+            if pwsh {
+                format!("$(hsb -c \"generate secret length {}\")", n)
+            } else {
+                format!("$(hsb -c \"generate secret length {}\")", n)
             }
         }
     }

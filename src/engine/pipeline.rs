@@ -17,7 +17,7 @@ use crate::engine::value::{
 };
 use crate::engine::{ControlFlowSignal, Engine};
 use crate::grammar::ast::{
-    ChainOp, CommandChain, CommandKind, CompareOp, ModuleAction, PackageAction, Pipeline,
+    AggFunc, ChainOp, CommandChain, CommandKind, CompareOp, ModuleAction, PackageAction, Pipeline,
     Redirection, ServiceAction, SingleCommand,
 };
 use crate::os::{OsSignal, WaitOutcome};
@@ -64,6 +64,16 @@ enum ObjectStageOp {
     AsTable,
     FromJson,
     CopyToClipboard,
+    GroupBy {
+        field: String,
+    },
+    Calculate {
+        func: AggFunc,
+        field: String,
+        group_by: Option<String>,
+    },
+    SaveSpreadsheet(PathBuf),
+    SaveJsonLines(PathBuf),
 }
 
 enum StagePlan {
@@ -99,7 +109,11 @@ impl StagePlan {
             StagePlan::ObjectSource(_) => true,
             StagePlan::ObjectTransform(op) => !matches!(
                 op,
-                ObjectStageOp::AsTable | ObjectStageOp::Count | ObjectStageOp::CopyToClipboard
+                ObjectStageOp::AsTable
+                    | ObjectStageOp::Count
+                    | ObjectStageOp::CopyToClipboard
+                    | ObjectStageOp::SaveSpreadsheet(_)
+                    | ObjectStageOp::SaveJsonLines(_)
             ),
             _ => false,
         }
@@ -737,6 +751,23 @@ impl Engine {
             | CommandKind::DeleteSecret { .. }
             | CommandKind::TrashPath { .. }
             | CommandKind::EmptyTrash
+            | CommandKind::ChangePermissions { .. }
+            | CommandKind::ChangeOwner { .. }
+            | CommandKind::SetHostname { .. }
+            | CommandKind::DbCreateTable { .. }
+            | CommandKind::DbInsertRow { .. }
+            | CommandKind::DbUpdateRows { .. }
+            | CommandKind::DbDeleteRows { .. }
+            | CommandKind::GitSaveAll { .. }
+            | CommandKind::GitUpload
+            | CommandKind::GitDownload
+            | CommandKind::GitCreateBranch { .. }
+            | CommandKind::GitSwitchBranch { .. }
+            | CommandKind::StartContainer { .. }
+            | CommandKind::StopContainer { .. }
+            | CommandKind::RemoteSend { .. }
+            | CommandKind::RemoteFetch { .. }
+            | CommandKind::WatchFolder { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1141,6 +1172,224 @@ impl Engine {
             CommandKind::EmptyTrash => {
                 let count = crate::builders::universal_os::empty_trash()?;
                 let _ = writeln!(stdout, "Emptied trash ({} item(s) removed)", count);
+                Ok(0)
+            }
+
+            CommandKind::ChangePermissions { path, mode } => {
+                let p = self.resolve_path_expr(path)?;
+                let m = self.eval_arg_single(mode)?;
+                let applied = crate::builders::all_commands::change_permissions(&p, &m)?;
+                let _ = writeln!(stdout, "Set permissions of '{}' to {}", p.display(), applied);
+                Ok(0)
+            }
+
+            CommandKind::ChangeOwner { path, owner } => {
+                let p = self.resolve_path_expr(path)?;
+                let u = self.eval_arg_single(owner)?;
+                let msg = crate::builders::all_commands::change_owner(&p, &u)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::SetHostname { name } => {
+                let n = self.eval_arg_single(name)?;
+                let msg = crate::builders::all_commands::set_hostname(&n)?;
+                let _ = writeln!(stdout, "{}", msg);
+                Ok(0)
+            }
+
+            CommandKind::DbCreateTable {
+                table,
+                db_path,
+                columns,
+            } => {
+                let t = self.eval_arg_single(table)?;
+                let db = self.resolve_path_expr(db_path)?;
+                crate::builders::data::db_create_table(&db, &t, columns)?;
+                let _ = writeln!(stdout, "Created table '{}' in '{}'", t, db.display());
+                Ok(0)
+            }
+
+            CommandKind::DbInsertRow {
+                row,
+                db_path,
+                table,
+            } => {
+                let t = self.eval_arg_single(table)?;
+                let db = self.resolve_path_expr(db_path)?;
+                let Value::Map(map) = self.eval_expr(row)? else {
+                    anyhow::bail!("Expected a map expression for 'insert row'");
+                };
+                crate::builders::data::db_insert_row(&db, &t, &map)?;
+                Ok(0)
+            }
+
+            CommandKind::DbUpdateRows {
+                db_path,
+                table,
+                column,
+                value,
+                filter,
+            } => {
+                let db = self.resolve_path_expr(db_path)?;
+                let t = self.eval_arg_single(table)?;
+                let val = self.eval_expr(value)?;
+                let filter_val = match filter {
+                    Some((col, op, e)) => Some((col.as_str(), *op, self.eval_expr(e)?)),
+                    None => None,
+                };
+                let filter_ref = filter_val
+                    .as_ref()
+                    .map(|(c, op, v)| (*c, *op, v));
+                crate::builders::data::db_update_rows(&db, &t, column, &val, filter_ref)?;
+                Ok(0)
+            }
+
+            CommandKind::DbDeleteRows {
+                db_path,
+                table,
+                filter,
+            } => {
+                let db = self.resolve_path_expr(db_path)?;
+                let t = self.eval_arg_single(table)?;
+                let filter_val = match filter {
+                    Some((col, op, e)) => Some((col.as_str(), *op, self.eval_expr(e)?)),
+                    None => None,
+                };
+                let filter_ref = filter_val
+                    .as_ref()
+                    .map(|(c, op, v)| (*c, *op, v));
+                crate::builders::data::db_delete_rows(&db, &t, filter_ref)?;
+                Ok(0)
+            }
+
+            CommandKind::GitSaveAll { message } => {
+                let msg = self.eval_arg_single(message)?;
+                let out = crate::builders::devops::git_save_all(&self.cwd, &msg)?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::GitUpload => {
+                let out = crate::builders::devops::git_upload(&self.cwd)?;
+                if !out.is_empty() {
+                    let _ = writeln!(stdout, "{}", out);
+                }
+                Ok(0)
+            }
+
+            CommandKind::GitDownload => {
+                let out = crate::builders::devops::git_download(&self.cwd)?;
+                if !out.is_empty() {
+                    let _ = writeln!(stdout, "{}", out);
+                }
+                Ok(0)
+            }
+
+            CommandKind::GitCreateBranch { name } => {
+                let b = self.eval_arg_single(name)?;
+                let out = crate::builders::devops::git_create_branch(&self.cwd, &b)?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::GitSwitchBranch { name } => {
+                let b = self.eval_arg_single(name)?;
+                let out = crate::builders::devops::git_switch_branch(&self.cwd, &b)?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::StartContainer { name } => {
+                let n = self.eval_arg_single(name)?;
+                let out = crate::builders::devops::start_container(&n)?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::StopContainer { name } => {
+                let n = self.eval_arg_single(name)?;
+                let out = crate::builders::devops::stop_container(&n)?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::RemoteSend {
+                local,
+                host,
+                remote_path,
+                port,
+                key,
+            } => {
+                let l = self.resolve_path_expr(local)?;
+                let h = self.eval_arg_single(host)?;
+                let r = self.eval_arg_single(remote_path)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()? as u16),
+                    None => None,
+                };
+                let k = match key {
+                    Some(ke) => Some(self.resolve_path_expr(ke)?),
+                    None => None,
+                };
+                let out = crate::builders::remote::send_to_remote(&l, &h, &r, p, k.as_deref())?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::RemoteFetch {
+                remote_path,
+                host,
+                local,
+                port,
+                key,
+            } => {
+                let r = self.eval_arg_single(remote_path)?;
+                let h = self.eval_arg_single(host)?;
+                let l = self.resolve_path_expr(local)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()? as u16),
+                    None => None,
+                };
+                let k = match key {
+                    Some(ke) => Some(self.resolve_path_expr(ke)?),
+                    None => None,
+                };
+                let out = crate::builders::remote::fetch_from_remote(&r, &h, &l, p, k.as_deref())?;
+                let _ = writeln!(stdout, "{}", out);
+                Ok(0)
+            }
+
+            CommandKind::WatchFolder {
+                dir,
+                pattern,
+                command,
+            } => {
+                let d = self.resolve_path_expr(dir)?;
+                let pat = match pattern {
+                    Some(p) => Some(self.eval_arg_single(p)?),
+                    None => None,
+                };
+                let cmd_src = self.eval_arg_single(command)?;
+                let cancel = self.cancel_flag.clone();
+                let mut runner = self.clone_for_subshell();
+                crate::builders::devops::watch_folder(
+                    &d,
+                    pat.as_deref(),
+                    &cancel,
+                    None,
+                    |changed| {
+                        let list = Value::List(
+                            changed
+                                .iter()
+                                .map(|p| Value::String(p.display().to_string()))
+                                .collect(),
+                        );
+                        runner.set_var("CHANGED_FILES".to_string(), list);
+                        let _ = runner.eval_source(&cmd_src)?;
+                        Ok(())
+                    },
+                )?;
                 Ok(0)
             }
 
@@ -1657,6 +1906,267 @@ impl Engine {
                 Ok(StagePlan::RawText(rendered))
             }
 
+            CommandKind::ShowDetails { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::show_details(&p)?,
+                ))
+            }
+
+            CommandKind::CompareFiles { left, right } => {
+                let l = self.resolve_path_expr(left)?;
+                let r = self.resolve_path_expr(right)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::compare_files(&l, &r)?,
+                ))
+            }
+
+            CommandKind::FindFilesNamed { pattern, directory } => {
+                let pat = self.eval_arg_single(pattern)?;
+                let dir = match directory {
+                    Some(d) => self.resolve_path_expr(d)?,
+                    None => self.cwd.clone(),
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::find_files_named(&pat, &dir)?,
+                ))
+            }
+
+            CommandKind::ShowFolderSize { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::show_folder_size(&p)?,
+                ))
+            }
+
+            CommandKind::ReverseLines => {
+                Ok(StagePlan::StreamingBuiltin(PreparedBuiltin::ReverseLines))
+            }
+
+            CommandKind::NumberLines => {
+                Ok(StagePlan::StreamingBuiltin(PreparedBuiltin::NumberLines))
+            }
+
+            CommandKind::ConvertCase { uppercase } => Ok(StagePlan::StreamingBuiltin(
+                PreparedBuiltin::ConvertCase {
+                    uppercase: *uppercase,
+                },
+            )),
+
+            CommandKind::SplitColumn { delimiter, column } => {
+                let delim = self.eval_arg_single(delimiter)?;
+                let col = self.eval_expr(column)?.as_int()?.max(1) as usize;
+                Ok(StagePlan::StreamingBuiltin(PreparedBuiltin::SplitColumn {
+                    delimiter: delim,
+                    column: col,
+                }))
+            }
+
+            CommandKind::JoinLines { separator } => {
+                let sep = self.eval_arg_single(separator)?;
+                Ok(StagePlan::StreamingBuiltin(PreparedBuiltin::JoinLines {
+                    separator: sep,
+                }))
+            }
+
+            CommandKind::CheckConnection { host, count } => {
+                let h = self.eval_arg_single(host)?;
+                let c = match count {
+                    Some(ce) => self.eval_expr(ce)?.as_int()?.max(1) as u32,
+                    None => 2,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::check_connection(&h, c)?,
+                ))
+            }
+
+            CommandKind::TraceRoute { host } => {
+                let h = self.eval_arg_single(host)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::all_commands::trace_route(&h)?,
+                ))
+            }
+
+            CommandKind::LookupDomain { domain } => {
+                let d = self.eval_arg_single(domain)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::lookup_domain(&d)?,
+                ))
+            }
+
+            CommandKind::ShowNetworkInterfaces => Ok(StagePlan::ObjectSource(
+                crate::builders::all_commands::show_network_interfaces()?,
+            )),
+
+            CommandKind::TestPort { port, host } => {
+                let p = self.eval_expr(port)?.as_int()?;
+                let h = self.eval_arg_single(host)?;
+                if !(1..=65535).contains(&p) {
+                    anyhow::bail!("Invalid port {}", p);
+                }
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::all_commands::test_port(&h, p as u16)?,
+                ))
+            }
+
+            CommandKind::ShowCurrentUser => Ok(StagePlan::RawText(
+                crate::builders::all_commands::show_current_user(),
+            )),
+
+            CommandKind::ShowSystemUptime => Ok(StagePlan::ObjectSource(
+                crate::builders::all_commands::show_system_uptime()?,
+            )),
+
+            CommandKind::ShowKernelVersion => Ok(StagePlan::RawText(
+                crate::builders::all_commands::show_kernel_version(),
+            )),
+
+            CommandKind::HowDoI { query } => {
+                let q = self.eval_arg_single(query)?;
+                Ok(StagePlan::RawText(crate::builders::all_commands::how_do_i(&q)))
+            }
+
+            CommandKind::ReadSpreadsheet { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::data::read_spreadsheet(&p)?,
+                ))
+            }
+
+            CommandKind::SaveSpreadsheet { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::SaveSpreadsheet(p)))
+            }
+
+            CommandKind::ReadJsonLines { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::data::read_json_lines(&p)?,
+                ))
+            }
+
+            CommandKind::SaveJsonLines { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::SaveJsonLines(p)))
+            }
+
+            CommandKind::GroupByField { field } => {
+                Ok(StagePlan::ObjectTransform(ObjectStageOp::GroupBy {
+                    field: field.clone(),
+                }))
+            }
+
+            CommandKind::CalculateAgg {
+                func,
+                field,
+                group_by,
+            } => Ok(StagePlan::ObjectTransform(ObjectStageOp::Calculate {
+                func: *func,
+                field: field.clone(),
+                group_by: group_by.clone(),
+            })),
+
+            CommandKind::DbGetRows { db_path, table } => {
+                let db = self.resolve_path_expr(db_path)?;
+                let t = self.eval_arg_single(table)?;
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::data::db_get_rows(&db, &t)?,
+                ))
+            }
+
+            CommandKind::GitStatus => Ok(StagePlan::ObjectSource(
+                crate::builders::devops::git_status(&self.cwd)?,
+            )),
+
+            CommandKind::GitHistory { limit } => {
+                let n = match limit {
+                    Some(l) => self.eval_expr(l)?.as_int()?.max(1) as usize,
+                    None => 10,
+                };
+                Ok(StagePlan::ObjectSource(
+                    crate::builders::devops::git_history(&self.cwd, n)?,
+                ))
+            }
+
+            CommandKind::ListContainers { all } => Ok(StagePlan::ObjectSource(
+                crate::builders::devops::list_containers(*all)?,
+            )),
+
+            CommandKind::ContainerLogs { name } => {
+                let n = self.eval_arg_single(name)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::devops::container_logs(&n)?,
+                ))
+            }
+
+            CommandKind::ListContainerImages => Ok(StagePlan::ObjectSource(
+                crate::builders::devops::list_container_images()?,
+            )),
+
+            CommandKind::RemoteRun {
+                host,
+                port,
+                key,
+                command,
+            } => {
+                let h = self.eval_arg_single(host)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()? as u16),
+                    None => None,
+                };
+                let k = match key {
+                    Some(ke) => Some(self.resolve_path_expr(ke)?),
+                    None => None,
+                };
+                let cmd = self.eval_arg_single(command)?;
+                let rec = crate::builders::remote::run_remote_single(&h, p, k.as_deref(), &cmd)?;
+                Ok(StagePlan::ObjectSource(vec![rec]))
+            }
+
+            CommandKind::RemoteFleetRun {
+                hosts,
+                port,
+                key,
+                command,
+            } => {
+                let host_list = self.eval_expr_with_expansion(hosts)?;
+                let p = match port {
+                    Some(pe) => Some(self.eval_expr(pe)?.as_int()? as u16),
+                    None => None,
+                };
+                let k = match key {
+                    Some(ke) => Some(self.resolve_path_expr(ke)?),
+                    None => None,
+                };
+                let cmd = self.eval_arg_single(command)?;
+                let recs = crate::builders::remote::run_remote_fleet(&host_list, p, k.as_deref(), &cmd)?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::HashFile { path } => {
+                let p = self.resolve_path_expr(path)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::universal_os::hash_file_sha256(&p)?,
+                ))
+            }
+
+            CommandKind::HashText { text } => {
+                let s = self.eval_arg_single(text)?;
+                Ok(StagePlan::RawText(
+                    crate::builders::universal_os::hash_text_sha256(&s),
+                ))
+            }
+
+            CommandKind::GenerateSecret { length } => {
+                let n = match length {
+                    Some(l) => self.eval_expr(l)?.as_int()?.max(1) as usize,
+                    None => 32,
+                };
+                Ok(StagePlan::RawText(
+                    crate::builders::universal_os::generate_secret(n),
+                ))
+            }
+
             CommandKind::RunWasm { path, args } => {
                 let p = self.resolve_path_expr(path)?;
                 let mut evaluated = Vec::new();
@@ -1984,6 +2494,47 @@ fn execute_object_transform(
         }
         ObjectStageOp::FromJson => {}
         ObjectStageOp::CopyToClipboard => unreachable!(),
+        ObjectStageOp::GroupBy { field } => {
+            records = crate::builders::data::group_records_by(&records, &field);
+        }
+        ObjectStageOp::Calculate {
+            func,
+            field,
+            group_by,
+        } => {
+            records = crate::builders::data::calculate_aggregation(
+                &records,
+                func,
+                &field,
+                group_by.as_deref(),
+            );
+        }
+        ObjectStageOp::SaveSpreadsheet(path) => {
+            match crate::builders::data::save_as_spreadsheet(&records, &path) {
+                Ok(n) => {
+                    let _ = writeln!(stdout, "Saved {} row(s) to '{}'", n, path.display());
+                    let _ = stdout.flush();
+                    return 0;
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "hsb: failed saving spreadsheet: {}", e);
+                    return 1;
+                }
+            }
+        }
+        ObjectStageOp::SaveJsonLines(path) => {
+            match crate::builders::data::save_as_json_lines(&records, &path) {
+                Ok(n) => {
+                    let _ = writeln!(stdout, "Saved {} record(s) to '{}'", n, path.display());
+                    let _ = stdout.flush();
+                    return 0;
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "hsb: failed saving json lines: {}", e);
+                    return 1;
+                }
+            }
+        }
     }
 
     let rendered = if format_table_default {
@@ -2009,6 +2560,26 @@ fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
             | CommandKind::GetDiskUsage
             | CommandKind::ListPathEntries
             | CommandKind::GetEventLogs { .. }
+            | CommandKind::ShowDetails { .. }
+            | CommandKind::CompareFiles { .. }
+            | CommandKind::FindFilesNamed { .. }
+            | CommandKind::ShowFolderSize { .. }
+            | CommandKind::CheckConnection { .. }
+            | CommandKind::LookupDomain { .. }
+            | CommandKind::ShowNetworkInterfaces
+            | CommandKind::TestPort { .. }
+            | CommandKind::ShowSystemUptime
+            | CommandKind::ReadSpreadsheet { .. }
+            | CommandKind::ReadJsonLines { .. }
+            | CommandKind::GroupByField { .. }
+            | CommandKind::CalculateAgg { .. }
+            | CommandKind::DbGetRows { .. }
+            | CommandKind::GitStatus
+            | CommandKind::GitHistory { .. }
+            | CommandKind::ListContainers { .. }
+            | CommandKind::ListContainerImages
+            | CommandKind::RemoteRun { .. }
+            | CommandKind::RemoteFleetRun { .. }
             | CommandKind::ShowOpenPorts
             | CommandKind::SpotlightSearch { .. }
             | CommandKind::ListScheduledTasks
