@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser as ClapParser, Subcommand};
+use hashbrowny::compiler::{compile_program, compile_source, TargetShell};
 use hashbrowny::engine::value::Value;
 use hashbrowny::engine::Engine;
 use hashbrowny::grammar::parse_script;
@@ -41,6 +42,18 @@ struct Cli {
     #[arg(long = "check")]
     check: bool,
 
+    /// Transpile the script to POSIX Bash and print to stdout
+    #[arg(long = "to-bash")]
+    to_bash: bool,
+
+    /// Transpile the script to PowerShell (.ps1) and print to stdout
+    #[arg(long = "to-ps1")]
+    to_ps1: bool,
+
+    /// Transpile the script to Zsh and print to stdout
+    #[arg(long = "to-zsh")]
+    to_zsh: bool,
+
     /// Print the parsed structured English AST and exit
     #[arg(long = "dump-ast")]
     dump_ast: bool,
@@ -76,6 +89,17 @@ enum PkgCommand {
     },
     /// Package and publish the current Hashbrowny module to the local registry
     Publish,
+    /// Transpile a `.hsb` script into Bash, Zsh, or PowerShell
+    Compile {
+        /// Path to the `.hsb` source script
+        script: PathBuf,
+        /// Target shell: bash, zsh, or pwsh
+        #[arg(long, default_value = "bash")]
+        target: String,
+        /// Optional output file path (prints to stdout when omitted)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -121,6 +145,22 @@ fn try_main() -> Result<i32> {
                 let archive = publish_package(&cwd)?;
                 println!("Published Hashbrowny module archive to {}", archive.display());
             }
+            PkgCommand::Compile {
+                script,
+                target,
+                output,
+            } => {
+                let raw = fs::read_to_string(&script)
+                    .with_context(|| format!("Failed to read '{}'", script.display()))?;
+                let shell = TargetShell::parse(&target)?;
+                let compiled = compile_source(&raw, shell)?;
+                if let Some(out_path) = output {
+                    fs::write(&out_path, &compiled)?;
+                    println!("Compiled '{}' -> '{}'", script.display(), out_path.display());
+                } else {
+                    print!("{}", compiled);
+                }
+            }
         }
         return Ok(0);
     }
@@ -146,6 +186,17 @@ fn try_main() -> Result<i32> {
             println!("{:#?}", program);
             return Ok(0);
         }
+        if cli.to_bash || cli.to_ps1 || cli.to_zsh {
+            let target = if cli.to_ps1 {
+                TargetShell::Pwsh
+            } else if cli.to_zsh {
+                TargetShell::Zsh
+            } else {
+                TargetShell::Bash
+            };
+            print!("{}", compile_program(&program, target)?);
+            return Ok(0);
+        }
         if cli.check {
             return Ok(0);
         }
@@ -164,6 +215,17 @@ fn try_main() -> Result<i32> {
 
         if cli.dump_ast {
             println!("{:#?}", program);
+            return Ok(0);
+        }
+        if cli.to_bash || cli.to_ps1 || cli.to_zsh {
+            let target = if cli.to_ps1 {
+                TargetShell::Pwsh
+            } else if cli.to_zsh {
+                TargetShell::Zsh
+            } else {
+                TargetShell::Bash
+            };
+            print!("{}", compile_program(&program, target)?);
             return Ok(0);
         }
         if cli.check {
