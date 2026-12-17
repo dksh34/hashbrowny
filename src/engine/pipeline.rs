@@ -680,6 +680,17 @@ impl Engine {
             | CommandKind::OpenUrl { .. }
             | CommandKind::KeepAwakeFor { .. }
             | CommandKind::KeepAwakeWhile { .. }
+            | CommandKind::SetStructured { .. }
+            | CommandKind::LinkPath { .. }
+            | CommandKind::MakeExecutable { .. }
+            | CommandKind::AddToUserPath { .. }
+            | CommandKind::RemoveFromUserPath { .. }
+            | CommandKind::LogEvent { .. }
+            | CommandKind::SaveSecret { .. }
+            | CommandKind::DeleteSecret { .. }
+            | CommandKind::TrashPath { .. }
+            | CommandKind::EmptyTrash
+            | CommandKind::RunWasm { .. }
             | CommandKind::CallFunction { .. } => true,
             CommandKind::External {
                 program,
@@ -1004,6 +1015,91 @@ impl Engine {
             CommandKind::KeepAwakeWhile { command } => {
                 let cmd = self.eval_arg_single(command)?;
                 crate::builders::desktop::keep_awake_while_running(&cmd)
+            }
+
+            CommandKind::SetStructured { query, path, value } => {
+                let q = self.eval_arg_single(query)?;
+                let p = self.resolve_path_expr(path)?;
+                let v = self.eval_expr(value)?;
+                crate::builders::universal_os::set_structured_file(&p, &q, v)?;
+                Ok(0)
+            }
+
+            CommandKind::LinkPath { src, dest } => {
+                let s = self.resolve_path_expr(src)?;
+                let d = self.resolve_path_expr(dest)?;
+                crate::builders::universal_os::create_symlink(&s, &d)?;
+                let _ = writeln!(stdout, "Linked '{}' -> '{}'", s.display(), d.display());
+                Ok(0)
+            }
+
+            CommandKind::MakeExecutable { path } => {
+                let p = self.resolve_path_expr(path)?;
+                crate::builders::universal_os::make_executable(&p)?;
+                let _ = writeln!(stdout, "Marked '{}' executable", p.display());
+                Ok(0)
+            }
+
+            CommandKind::AddToUserPath { dir } => {
+                let d = self.resolve_path_expr(dir)?;
+                let target = crate::builders::universal_os::add_to_user_path(&d)?;
+                let _ = writeln!(stdout, "Added '{}' to PATH ({})", d.display(), target);
+                Ok(0)
+            }
+
+            CommandKind::RemoveFromUserPath { dir } => {
+                let d = self.resolve_path_expr(dir)?;
+                let target = crate::builders::universal_os::remove_from_user_path(&d)?;
+                let _ = writeln!(stdout, "Removed '{}' from PATH ({})", d.display(), target);
+                Ok(0)
+            }
+
+            CommandKind::LogEvent { message, level } => {
+                let msg = self.eval_arg_single(message)?;
+                let lvl = match level {
+                    Some(l) => self.eval_arg_single(l)?,
+                    None => "info".to_string(),
+                };
+                let rec = crate::builders::universal_os::log_event(&msg, &lvl)?;
+                let _ = writeln!(stdout, "Logged [{}] {}", lvl, rec.get("message").map(|v| v.to_string()).unwrap_or(msg));
+                Ok(0)
+            }
+
+            CommandKind::SaveSecret { key, value } => {
+                let k = self.eval_arg_single(key)?;
+                let v = self.eval_arg_single(value)?;
+                crate::builders::universal_os::save_secret(&k, &v)?;
+                let _ = writeln!(stdout, "Saved secret '{}'", k);
+                Ok(0)
+            }
+
+            CommandKind::DeleteSecret { key } => {
+                let k = self.eval_arg_single(key)?;
+                let existed = crate::builders::universal_os::delete_secret(&k)?;
+                if existed {
+                    let _ = writeln!(stdout, "Deleted secret '{}'", k);
+                    Ok(0)
+                } else {
+                    let _ = writeln!(stderr, "hsb: secret '{}' not found", k);
+                    Ok(1)
+                }
+            }
+
+            CommandKind::TrashPath { path } => {
+                let p = self.resolve_path_expr(path)?;
+                let moved = crate::builders::universal_os::trash_path(&p)?;
+                let _ = writeln!(stdout, "Trashed '{}' -> '{}'", p.display(), moved.display());
+                Ok(0)
+            }
+
+            CommandKind::EmptyTrash => {
+                let count = crate::builders::universal_os::empty_trash()?;
+                let _ = writeln!(stdout, "Emptied trash ({} item(s) removed)", count);
+                Ok(0)
+            }
+
+            CommandKind::RunWasm { .. } => {
+                anyhow::bail!("WASM runtime will be activated in Step 4")
             }
 
             CommandKind::ServiceOp { action, service } => {
@@ -1458,6 +1554,67 @@ impl Engine {
                 }
             }
 
+            CommandKind::QueryStructured { query, path } => {
+                let q = self.eval_arg_single(query)?;
+                let p = self.resolve_path_expr(path)?;
+                let val = crate::builders::universal_os::query_structured_file(&p, &q)?;
+                let jval = val.to_json();
+                if let Some(recs) = json_value_to_records(&jval) {
+                    Ok(StagePlan::ObjectSource(recs))
+                } else {
+                    Ok(StagePlan::RawText(val.to_string()))
+                }
+            }
+
+            CommandKind::GetSystemInfo => {
+                let recs = crate::builders::universal_os::get_system_info()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::GetCpuUsage => {
+                let recs = crate::builders::universal_os::get_cpu_usage()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::GetMemoryUsage => {
+                let recs = crate::builders::universal_os::get_memory_usage()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::GetDiskUsage => {
+                let recs = crate::builders::universal_os::get_disk_usage()?;
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::ListPathEntries => {
+                let recs = crate::builders::universal_os::list_path_entries();
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::GetEventLogs { filter } => {
+                let mut recs = crate::builders::universal_os::get_event_logs()?;
+                if let Some((field, op, val_expr)) = filter {
+                    let target_val = self.eval_expr(val_expr)?;
+                    recs.retain(|rec| {
+                        rec.get(field)
+                            .is_some_and(|fv| fv.compare(*op, &target_val))
+                    });
+                }
+                Ok(StagePlan::ObjectSource(recs))
+            }
+
+            CommandKind::ReadSecret { key } => {
+                let k = self.eval_arg_single(key)?;
+                let val = crate::builders::universal_os::read_secret(&k)?;
+                Ok(StagePlan::RawText(val))
+            }
+
+            CommandKind::PreviewFile { path, native } => {
+                let p = self.resolve_path_expr(path)?;
+                let rendered = crate::builders::universal_os::preview_file(&p, *native)?;
+                Ok(StagePlan::RawText(rendered))
+            }
+
             CommandKind::External {
                 program,
                 args,
@@ -1768,6 +1925,12 @@ fn pipeline_returns_structured_objects(pipeline: &Pipeline) -> bool {
     matches!(
         last.kind,
         CommandKind::GetProcesses { .. }
+            | CommandKind::GetSystemInfo
+            | CommandKind::GetCpuUsage
+            | CommandKind::GetMemoryUsage
+            | CommandKind::GetDiskUsage
+            | CommandKind::ListPathEntries
+            | CommandKind::GetEventLogs { .. }
             | CommandKind::ShowOpenPorts
             | CommandKind::SpotlightSearch { .. }
             | CommandKind::ListScheduledTasks

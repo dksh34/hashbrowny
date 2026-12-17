@@ -214,6 +214,17 @@ pub fn is_mutating_command(kind: &CommandKind) -> bool {
             | CommandKind::KeepAwakeWhile { .. }
             | CommandKind::RunPowerShell { .. }
             | CommandKind::KillJob { .. }
+            | CommandKind::SetStructured { .. }
+            | CommandKind::LinkPath { .. }
+            | CommandKind::MakeExecutable { .. }
+            | CommandKind::AddToUserPath { .. }
+            | CommandKind::RemoveFromUserPath { .. }
+            | CommandKind::LogEvent { .. }
+            | CommandKind::SaveSecret { .. }
+            | CommandKind::DeleteSecret { .. }
+            | CommandKind::TrashPath { .. }
+            | CommandKind::EmptyTrash
+            | CommandKind::RunWasm { .. }
             | CommandKind::External { .. }
     )
 }

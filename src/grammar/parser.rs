@@ -296,6 +296,32 @@ impl Parser {
         self.expect_word_ci("set")?;
         self.skip_fillers();
 
+        // `set json|yaml|toml|data "<path>" in "<file>" to <val>`
+        if (self.peek_word_ci("json")
+            || self.peek_word_ci("yaml")
+            || self.peek_word_ci("toml")
+            || self.peek_word_ci("data"))
+            && !self.peek_n_word_ci(1, "to")
+            && !matches!(self.peek_n(1).kind, TokenKind::LBracket)
+        {
+            self.advance();
+            let query = self.parse_expr()?;
+            self.expect_word_ci("in")?;
+            let path = self.parse_arg_expr()?;
+            self.expect_word_ci("to")?;
+            let value = self.parse_expr()?;
+            return Ok(Statement::CommandChain(CommandChain {
+                first: Pipeline {
+                    stages: vec![SingleCommand {
+                        kind: CommandKind::SetStructured { query, path, value },
+                        redirections: Vec::new(),
+                    }],
+                },
+                rest: Vec::new(),
+                in_background: false,
+            }));
+        }
+
         // `set config key "<path>" to <val>`
         if self.peek_word_ci("config") && self.peek_n_word_ci(1, "key") {
             self.advance(); // config
@@ -1070,7 +1096,7 @@ impl Parser {
                 self.parse_external_fallback()
             }
 
-            // `get processes [where <field> <op> <val>]`
+            // `get processes [where ...]` / `get system info` / `get cpu usage` / `get memory usage` / `get disk usage` / `get drives` / `get event logs [where ...]`
             "get" if self.peek_n_word_ci(1, "processes") => {
                 self.advance();
                 self.advance();
@@ -1080,6 +1106,56 @@ impl Parser {
                     None
                 };
                 Ok(CommandKind::GetProcesses { filter })
+            }
+            "get" if self.peek_n_word_ci(1, "system") && self.peek_n_word_ci(2, "info") => {
+                self.advance();
+                self.advance();
+                self.advance();
+                Ok(CommandKind::GetSystemInfo)
+            }
+            "get" if self.peek_n_word_ci(1, "cpu") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("usage");
+                Ok(CommandKind::GetCpuUsage)
+            }
+            "get" if self.peek_n_word_ci(1, "memory") => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("usage");
+                Ok(CommandKind::GetMemoryUsage)
+            }
+            "get" if (self.peek_n_word_ci(1, "disk") || self.peek_n_word_ci(1, "drives")) => {
+                self.advance();
+                self.advance();
+                let _ = self.consume_word_ci("usage");
+                Ok(CommandKind::GetDiskUsage)
+            }
+            "get" if self.peek_n_word_ci(1, "event") && self.peek_n_word_ci(2, "logs") => {
+                self.advance();
+                self.advance();
+                self.advance();
+                let filter = if self.consume_word_ci("where") {
+                    Some(self.parse_where_clause_parts()?)
+                } else {
+                    None
+                };
+                Ok(CommandKind::GetEventLogs { filter })
+            }
+
+            // `query json|yaml|toml|data "<path>" in "<file>"`
+            "query"
+                if self.peek_n_word_ci(1, "json")
+                    || self.peek_n_word_ci(1, "yaml")
+                    || self.peek_n_word_ci(1, "toml")
+                    || self.peek_n_word_ci(1, "data") =>
+            {
+                self.advance();
+                self.advance();
+                let query = self.parse_expr()?;
+                self.expect_word_ci("in")?;
+                let path = self.parse_arg_expr()?;
+                Ok(CommandKind::QueryStructured { query, path })
             }
 
             // `where <field> <op> <val>`
@@ -1203,7 +1279,7 @@ impl Parser {
                 Ok(CommandKind::Count { mode, source })
             }
 
-            // `read [config key "<path>" | [file] "app.log"]`
+            // `read [config key "<path>" | secret "<key>" | [file] "app.log"]`
             "read" => {
                 self.advance();
                 self.skip_fillers();
@@ -1212,6 +1288,10 @@ impl Parser {
                     self.advance();
                     let key = self.parse_expr()?;
                     return Ok(CommandKind::ReadConfigKey { key });
+                }
+                if self.consume_word_ci("secret") {
+                    let key = self.parse_expr()?;
+                    return Ok(CommandKind::ReadSecret { key });
                 }
                 let _ = self.consume_word_ci("file");
                 let path = self.parse_expr()?;
@@ -1293,6 +1373,11 @@ impl Parser {
                     self.advance();
                     return Ok(CommandKind::ListScheduledTasks);
                 }
+                if self.peek_word_ci("path") && self.peek_n_word_ci(1, "entries") {
+                    self.advance();
+                    self.advance();
+                    return Ok(CommandKind::ListPathEntries);
+                }
                 let _ = self.consume_word_ci("files");
                 self.parse_list_files_tail()
             }
@@ -1333,7 +1418,7 @@ impl Parser {
                 Ok(CommandKind::CurrentDirectory)
             }
 
-            // `make directory "build"` / `create directory "build"` / `create file "a.txt"`
+            // `make directory "build"` / `make "<file>" executable` / `create directory "build"` / `create file "a.txt"`
             "make" | "create" => {
                 let saved = self.pos;
                 self.advance();
@@ -1346,9 +1431,89 @@ impl Parser {
                     let path = self.parse_arg_expr()?;
                     return Ok(CommandKind::CreateFile { path });
                 }
+                if word == "make" {
+                    if let Ok(path) = self.parse_arg_expr() {
+                        if self.consume_word_ci("executable") {
+                            return Ok(CommandKind::MakeExecutable { path });
+                        }
+                    }
+                }
                 // `make` with Makefile target -> run external `/usr/bin/make`!
                 self.pos = saved;
                 self.parse_external_fallback()
+            }
+
+            // `link "<src>" to "<dest>"`
+            "link" => {
+                self.advance();
+                self.skip_fillers();
+                let src = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let dest = self.parse_arg_expr()?;
+                Ok(CommandKind::LinkPath { src, dest })
+            }
+
+            // `add "<dir>" to [user] path`
+            "add" => {
+                self.advance();
+                self.skip_fillers();
+                let dir = self.parse_arg_expr()?;
+                self.expect_word_ci("to")?;
+                let _ = self.consume_word_ci("user");
+                self.expect_word_ci("path")?;
+                Ok(CommandKind::AddToUserPath { dir })
+            }
+
+            // `log event "<msg>" [with level "info|warn|error"]`
+            "log" if self.peek_n_word_ci(1, "event") => {
+                self.advance();
+                self.advance();
+                let message = self.parse_expr()?;
+                let mut level = None;
+                if self.consume_word_ci("with") {
+                    let _ = self.consume_word_ci("level");
+                    level = Some(self.parse_arg_expr()?);
+                }
+                Ok(CommandKind::LogEvent { message, level })
+            }
+
+            // `save secret "<key>" as "<val>"`
+            "save" if self.peek_n_word_ci(1, "secret") => {
+                self.advance();
+                self.advance();
+                let key = self.parse_arg_expr()?;
+                if !self.consume_word_ci("as") && !self.consume_word_ci("to") {
+                    bail!("Expected 'as' or 'to' after secret name in 'save secret'");
+                }
+                let value = self.parse_expr()?;
+                Ok(CommandKind::SaveSecret { key, value })
+            }
+
+            // `trash "<path>"` | `empty trash`
+            "trash" => {
+                self.advance();
+                self.skip_fillers();
+                let path = self.parse_arg_expr()?;
+                Ok(CommandKind::TrashPath { path })
+            }
+            "empty" if self.peek_n_word_ci(1, "trash") => {
+                self.advance();
+                self.advance();
+                Ok(CommandKind::EmptyTrash)
+            }
+
+            // `preview "<file>" [with native]`
+            "preview" => {
+                self.advance();
+                self.skip_fillers();
+                let path = self.parse_arg_expr()?;
+                let mut native = false;
+                if self.consume_word_ci("with") && self.consume_word_ci("native") {
+                    native = true;
+                } else if self.consume_word_ci("native") {
+                    native = true;
+                }
+                Ok(CommandKind::PreviewFile { path, native })
             }
 
             // `remove [file | directory | package | module] <target>`
@@ -1365,6 +1530,10 @@ impl Parser {
                         args: vec![key],
                         shell_string: false,
                     });
+                }
+                if self.consume_word_ci("secret") {
+                    let key = self.parse_arg_expr()?;
+                    return Ok(CommandKind::DeleteSecret { key });
                 }
                 if self.consume_word_ci("package") {
                     let target = self.parse_arg_expr()?;
@@ -1387,6 +1556,11 @@ impl Parser {
                     let _ = self.consume_word_ci("file");
                 }
                 let path = self.parse_arg_expr()?;
+                if word == "remove" && self.consume_word_ci("from") {
+                    let _ = self.consume_word_ci("user");
+                    self.expect_word_ci("path")?;
+                    return Ok(CommandKind::RemoveFromUserPath { dir: path });
+                }
                 if self.consume_word_ci("recursively") {
                     recursive = true;
                 }
@@ -1763,6 +1937,21 @@ impl Parser {
                 if self.consume_word_ci("powershell") {
                     let command = self.parse_arg_expr()?;
                     return Ok(CommandKind::RunPowerShell { command });
+                }
+                if self.consume_word_ci("wasm") {
+                    let path = self.parse_arg_expr()?;
+                    let mut args = Vec::new();
+                    if self.consume_word_ci("with") {
+                        while !self.is_command_boundary() {
+                            args.push(self.parse_arg_expr()?);
+                            if matches!(self.peek().kind, TokenKind::Comma) {
+                                self.advance();
+                            }
+                        }
+                    } else {
+                        args = self.parse_remaining_raw_args()?;
+                    }
+                    return Ok(CommandKind::RunWasm { path, args });
                 }
                 let _ = self.consume_word_ci("command");
                 let program = self.parse_arg_expr()?;
@@ -2171,6 +2360,30 @@ impl Parser {
                         self.advance();
                         let key = self.parse_expr()?;
                         Ok(Expr::ReadConfigKey(Box::new(key)))
+                    }
+                    // `read secret "<key>"` in expression position
+                    "read" if self.peek_n_word_ci(1, "secret") => {
+                        self.advance();
+                        self.advance();
+                        let key = self.parse_expr()?;
+                        Ok(Expr::ReadSecret(Box::new(key)))
+                    }
+                    // `query json|yaml|toml|data "<path>" in "<file>"` in expression position
+                    "query"
+                        if self.peek_n_word_ci(1, "json")
+                            || self.peek_n_word_ci(1, "yaml")
+                            || self.peek_n_word_ci(1, "toml")
+                            || self.peek_n_word_ci(1, "data") =>
+                    {
+                        self.advance();
+                        self.advance();
+                        let query = self.parse_expr()?;
+                        self.expect_word_ci("in")?;
+                        let path = self.parse_arg_expr()?;
+                        Ok(Expr::QueryStructured {
+                            query: Box::new(query),
+                            path: Box::new(path),
+                        })
                     }
                     // `paste from clipboard` in expression position
                     "paste" if self.peek_n_word_ci(1, "from") && self.peek_n_word_ci(2, "clipboard") => {

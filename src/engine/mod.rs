@@ -781,6 +781,16 @@ impl Engine {
                 )?
                 .unwrap_or(Value::Null))
             }
+            Expr::QueryStructured { query, path } => {
+                let q = self.eval_arg_single(query)?;
+                let p = self.resolve_path_expr(path)?;
+                crate::builders::universal_os::query_structured_file(&p, &q)
+            }
+            Expr::ReadSecret(key) => {
+                let k = self.eval_arg_single(key)?;
+                let val = crate::builders::universal_os::read_secret(&k)?;
+                Ok(Value::String(val))
+            }
             Expr::PasteClipboard => {
                 let text = crate::builders::clipboard::paste_from_clipboard()?;
                 Ok(Value::String(text))

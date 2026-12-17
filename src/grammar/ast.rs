@@ -341,6 +341,83 @@ pub enum CommandKind {
     KeepAwakeWhile {
         command: Expr,
     },
+    /// v2 Universal Cross-OS Feature Matrix:
+    /// `query json "<path>" in "<file>"`
+    QueryStructured {
+        query: Expr,
+        path: Expr,
+    },
+    /// `set json "<path>" in "<file>" to <val>`
+    SetStructured {
+        query: Expr,
+        path: Expr,
+        value: Expr,
+    },
+    /// `get system info`
+    GetSystemInfo,
+    /// `get cpu usage`
+    GetCpuUsage,
+    /// `get memory usage`
+    GetMemoryUsage,
+    /// `get disk usage` / `get drives`
+    GetDiskUsage,
+    /// `link "<src>" to "<dest>"`
+    LinkPath {
+        src: Expr,
+        dest: Expr,
+    },
+    /// `make "<file>" executable`
+    MakeExecutable {
+        path: Expr,
+    },
+    /// `add "<dir>" to user path`
+    AddToUserPath {
+        dir: Expr,
+    },
+    /// `remove "<dir>" from user path`
+    RemoveFromUserPath {
+        dir: Expr,
+    },
+    /// `list path entries`
+    ListPathEntries,
+    /// `log event "<msg>" [with level "info|warn|error"]`
+    LogEvent {
+        message: Expr,
+        level: Option<Expr>,
+    },
+    /// `get event logs [where <field> <op> <val>]`
+    GetEventLogs {
+        filter: Option<(String, CompareOp, Expr)>,
+    },
+    /// `save secret "<key>" as "<val>"`
+    SaveSecret {
+        key: Expr,
+        value: Expr,
+    },
+    /// `read secret "<key>"`
+    ReadSecret {
+        key: Expr,
+    },
+    /// `delete secret "<key>"`
+    DeleteSecret {
+        key: Expr,
+    },
+    /// `trash "<path>"`
+    TrashPath {
+        path: Expr,
+    },
+    /// `empty trash`
+    EmptyTrash,
+    /// `preview "<file>" [with native]`
+    PreviewFile {
+        path: Expr,
+        native: bool,
+    },
+    /// `run wasm "<path>" [args...]`
+    RunWasm {
+        path: Expr,
+        args: Vec<Expr>,
+    },
     /// Explicit user function call: `call <name> [with a, b]`
     CallFunction {
         name: String,
@@ -454,6 +531,13 @@ pub enum Expr {
     CommandOutput(Box<Pipeline>),
     /// `read config key "<path>"`
     ReadConfigKey(Box<Expr>),
+    /// `query json "<path>" in "<file>"`
+    QueryStructured {
+        query: Box<Expr>,
+        path: Box<Expr>,
+    },
+    /// `read secret "<key>"`
+    ReadSecret(Box<Expr>),
     /// `paste from clipboard`
     PasteClipboard,
     /// `fetch json from "<url>"`

@@ -7,6 +7,7 @@ pub mod network;
 pub mod registry_store;
 pub mod scheduler;
 pub mod shims;
+pub mod universal_os;
 
 use crate::engine::value::{parse_records_from_json_str, StreamRecord, Value};
 use anyhow::{bail, Context, Result};
