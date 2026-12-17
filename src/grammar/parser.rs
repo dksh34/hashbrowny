@@ -38,11 +38,16 @@ fn is_non_noun_follower(word: &str) -> bool {
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    stop_on_comparison: bool,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            stop_on_comparison: false,
+        }
     }
 
     pub fn parse_program(&mut self) -> Result<Program> {
@@ -243,6 +248,8 @@ impl Parser {
             "confirm" => self.parse_confirm_statement(),
             "choose" => self.parse_choose_statement(),
             "with" if self.peek_n_word_ci(1, "spinner") => self.parse_spinner_statement(),
+            "test" if !self.peek_n_word_ci(1, "port") => self.parse_test_statement(),
+            "assert" => self.parse_assert_statement(),
             "return" => {
                 self.advance();
                 if self.is_stmt_end() {
@@ -600,6 +607,28 @@ impl Parser {
         let _ = self.consume_word_ci("run");
         let pipeline = self.parse_pipeline()?;
         Ok(Statement::WithSpinner { message, pipeline })
+    }
+
+    fn parse_test_statement(&mut self) -> Result<Statement> {
+        self.advance(); // test
+        let name = self.parse_expr()?;
+        let _ = self.consume_word_ci("do");
+        let body = self.parse_block_until(&["end"])?;
+        self.expect_word_ci("end")?;
+        let _ = self.consume_word_ci("test");
+        Ok(Statement::TestBlock { name, body })
+    }
+
+    fn parse_assert_statement(&mut self) -> Result<Statement> {
+        self.advance(); // assert
+        let condition = self.parse_condition()?;
+        let message = if self.consume_word_ci("with") {
+            let _ = self.consume_word_ci("message");
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
+        Ok(Statement::Assert { condition, message })
     }
 
     fn parse_while_statement(&mut self) -> Result<Statement> {
@@ -1006,6 +1035,36 @@ impl Parser {
             || self.is_in_background_clause()
         {
             return true;
+        }
+        if self.stop_on_comparison {
+            if matches!(
+                self.peek().kind,
+                TokenKind::EqEq
+                    | TokenKind::BangEq
+                    | TokenKind::Gt
+                    | TokenKind::GtEq
+                    | TokenKind::Lt
+                    | TokenKind::LtEq
+            ) {
+                return true;
+            }
+            if let TokenKind::Word(w) = &self.peek().kind {
+                let l = w.to_ascii_lowercase();
+                if matches!(
+                    l.as_str(),
+                    "equals"
+                        | "equal"
+                        | "contains"
+                        | "starts"
+                        | "ends"
+                        | "is"
+                        | "does"
+                        | "and"
+                        | "or"
+                ) {
+                    return true;
+                }
+            }
         }
         false
     }
@@ -3051,8 +3110,11 @@ impl Parser {
                         self.advance(); // output
                         self.advance(); // of
                         self.skip_fillers();
-                        let pipe = self.parse_pipeline()?;
-                        Ok(Expr::CommandOutput(Box::new(pipe)))
+                        let prev = self.stop_on_comparison;
+                        self.stop_on_comparison = true;
+                        let pipe = self.parse_pipeline();
+                        self.stop_on_comparison = prev;
+                        Ok(Expr::CommandOutput(Box::new(pipe?)))
                     }
                     // `read config key "<path>"` in expression position
                     "read" if self.peek_n_word_ci(1, "config") && self.peek_n_word_ci(2, "key") => {

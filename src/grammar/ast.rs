@@ -136,6 +136,16 @@ pub enum Statement {
         message: Expr,
         pipeline: Pipeline,
     },
+    /// `test "<name>" do ... end`
+    TestBlock {
+        name: Expr,
+        body: Vec<Statement>,
+    },
+    /// `assert <condition> [with message "<msg>"]`
+    Assert {
+        condition: Condition,
+        message: Option<Expr>,
+    },
     /// A chained command/pipeline execution (`cmd1 then cmd2 and if that succeeds cmd3 [in background]`)
     CommandChain(CommandChain),
 }

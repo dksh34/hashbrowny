@@ -9,6 +9,7 @@ pub mod debug;
 pub mod expand;
 pub mod jobs;
 pub mod pipeline;
+pub mod testing;
 pub mod value;
 
 use crate::engine::debug::{
@@ -663,6 +664,24 @@ impl Engine {
                     self.execute_pipeline(pipeline, false, None)
                 })?;
                 self.last_exit_code = code;
+                Ok(ControlFlowSignal::None)
+            }
+
+            Statement::TestBlock { name, body } => {
+                let label = self.eval_arg_single(name)?;
+                let mut sub = self.clone_for_subshell();
+                sub.execute_block(body).with_context(|| format!("Test '{}' failed", label))
+            }
+
+            Statement::Assert { condition, message } => {
+                if !self.eval_condition(condition)? {
+                    let msg = match message {
+                        Some(m) => self.eval_arg_single(m)?,
+                        None => format!("{:?}", condition),
+                    };
+                    bail!("Assertion failed: {}", msg);
+                }
+                self.last_exit_code = 0;
                 Ok(ControlFlowSignal::None)
             }
 

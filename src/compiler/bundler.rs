@@ -199,7 +199,8 @@ fn collect_loaded_modules(stmts: &[Statement], out: &mut HashSet<String>) {
             | Statement::While { body, .. }
             | Statement::Repeat { body, .. }
             | Statement::DefineFunction { body, .. }
-            | Statement::OnSignal { body, .. } => collect_loaded_modules(body, out),
+            | Statement::OnSignal { body, .. }
+            | Statement::TestBlock { body, .. } => collect_loaded_modules(body, out),
             Statement::TryCatch {
                 try_body,
                 catch_body,

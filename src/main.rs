@@ -8,6 +8,7 @@ use hashbrowny::compiler::bundler::{
 use hashbrowny::compiler::importer::{import_script, translate_command};
 use hashbrowny::compiler::{compile_program, compile_source, TargetShell};
 use hashbrowny::engine::debug::ExecutionMode;
+use hashbrowny::engine::testing::{format_test_summary, run_test_suite};
 use hashbrowny::engine::value::Value;
 use hashbrowny::engine::Engine;
 use hashbrowny::grammar::parse_script;
@@ -135,6 +136,11 @@ enum PkgCommand {
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
     },
+    /// Discover and run native `test "..." do ... end` Hashbrowny test files
+    Test {
+        /// File or directory to test (defaults to current working directory)
+        path: Option<PathBuf>,
+    },
     /// Run the built-in JSON-RPC Language Server over stdio (VS Code / Neovim / Cursor)
     Lsp,
     /// Step-through interactive debugger (`step`, `next`, `print <var>`, `vars`, `continue`)
@@ -228,6 +234,12 @@ fn try_main() -> Result<i32> {
                 } else {
                     print!("{}", imported);
                 }
+            }
+            PkgCommand::Test { path } => {
+                let target = path.unwrap_or(cwd);
+                let summary = run_test_suite(&target)?;
+                print!("{}", format_test_summary(&summary));
+                return Ok(if summary.failed == 0 { 0 } else { 1 });
             }
             PkgCommand::Lsp => {
                 run_lsp_stdio()?;

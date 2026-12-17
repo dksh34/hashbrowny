@@ -153,6 +153,8 @@ pub fn describe_statement(stmt: &Statement) -> String {
             format!("choose ... saving to {}", target_var)
         }
         Statement::WithSpinner { .. } => "with spinner ... run ...".to_string(),
+        Statement::TestBlock { .. } => "test \"...\" do ... end".to_string(),
+        Statement::Assert { .. } => "assert <condition>".to_string(),
         Statement::CommandChain(chain) => describe_chain(chain),
     }
 }

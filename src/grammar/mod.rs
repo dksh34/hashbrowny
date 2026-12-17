@@ -46,6 +46,11 @@ pub fn needs_continuation(source: &str) -> bool {
                         "if" | "for" | "while" | "repeat" | "try" | "define" | "function" => {
                             depth += 1;
                         }
+                        "test" => {
+                            if !matches!(tokens.get(idx + 1).map(|t| &t.kind), Some(TokenKind::Word(nw)) if nw.eq_ignore_ascii_case("port")) {
+                                depth += 1;
+                            }
+                        }
                         "on" => {
                             // `on cancel` / `on exit` opens a block; `on error` is inside `try`
                             if let Some(TokenKind::Word(next)) =
@@ -243,6 +248,8 @@ pub const ENGLISH_KEYWORDS: &[&str] = &[
     "choose one from",
     "with spinner",
     "with progress bar",
+    "test",
+    "assert",
     "schedule",
     "unschedule",
     "wait",

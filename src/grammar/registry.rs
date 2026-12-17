@@ -1405,6 +1405,22 @@ const REGISTRY: &[CommandSpec] = &[
         params: &[ParamSpec { name: "message", param_type: ParamType::String, optional: false, keyword_prefix: None }],
         next_tokens: &["run"],
     },
+    CommandSpec {
+        verb: "test",
+        category: CommandCategory::ControlFlow,
+        syntax: "test \"<name>\" do ... end",
+        description: "Defines an isolated unit test block run by `hsb test`.",
+        params: &[ParamSpec { name: "name", param_type: ParamType::String, optional: false, keyword_prefix: None }],
+        next_tokens: &["do"],
+    },
+    CommandSpec {
+        verb: "assert",
+        category: CommandCategory::ControlFlow,
+        syntax: "assert <condition>",
+        description: "Asserts a Hashbrowny condition (equality, file exists, output contains).",
+        params: &[ParamSpec { name: "condition", param_type: ParamType::Expression, optional: false, keyword_prefix: None }],
+        next_tokens: &["equals", "contains", "exists", "with message"],
+    },
 ];
 
 pub fn global_registry() -> &'static [CommandSpec] {

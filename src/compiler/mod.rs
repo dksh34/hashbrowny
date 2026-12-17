@@ -451,6 +451,27 @@ fn emit_stmt(stmt: &Statement, target: TargetShell, depth: usize, out: &mut Stri
         Statement::WithSpinner { pipeline, .. } => {
             out.push_str(&format!("{}{}\n", pad, compile_pipeline(pipeline, target)));
         }
+        Statement::TestBlock { name, body } => {
+            out.push_str(&format!("{}# test {}\n", pad, compile_expr(name, target)));
+            for s in body {
+                emit_stmt(s, target, depth, out);
+            }
+        }
+        Statement::Assert { condition, .. } => {
+            if target.is_pwsh() {
+                out.push_str(&format!(
+                    "{}if (-not ({})) {{ throw \"Assertion failed\" }}\n",
+                    pad,
+                    compile_condition(condition, target)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{}if ! {}; then echo \"Assertion failed\" >&2; exit 1; fi\n",
+                    pad,
+                    compile_condition(condition, target)
+                ));
+            }
+        }
         Statement::CommandChain(chain) => {
             let mut line = compile_pipeline(&chain.first, target);
             for (op, next) in &chain.rest {
