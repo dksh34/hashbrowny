@@ -3188,9 +3188,16 @@ impl Engine {
 
                 if !*shell_string && crate::builders::omni_bridge::should_use_omni_bridge(&prog_str)
                 {
+                    let bridge_args = if prog_str.eq_ignore_ascii_case("printenv") {
+                        args.iter()
+                            .filter_map(crate::grammar::ast::expr_literal_string)
+                            .collect()
+                    } else {
+                        expanded_args
+                    };
                     return Ok(StagePlan::OmniBridge {
                         program: prog_str,
-                        args: expanded_args,
+                        args: bridge_args,
                         cwd: self.cwd.clone(),
                     });
                 }

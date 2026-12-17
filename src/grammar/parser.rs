@@ -1085,8 +1085,13 @@ impl Parser {
         // `appending [the] output/errors to ...`
         // `merging [the] errors into [the] output`
         // `reading [the] input from ...`
-        if self.peek_word_ci("saving")
-            || self.peek_word_ci("appending")
+        if self.peek_word_ci("saving") {
+            let offset = if self.peek_n_word_ci(1, "the") { 2 } else { 1 };
+            return self.peek_n_word_ci(offset, "output")
+                || self.peek_n_word_ci(offset, "errors")
+                || self.peek_n_word_ci(offset, "error");
+        }
+        if self.peek_word_ci("appending")
             || self.peek_word_ci("merging")
             || self.peek_word_ci("reading")
         {
