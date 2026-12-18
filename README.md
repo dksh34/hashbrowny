@@ -23,22 +23,25 @@ get rows from database "app.db" table "users" where age is greater than 18
 
 # Back up a folder by SHA-256 content hash and launch nginx on port 5000
 snapshot folder "src" as "pre-deploy"
-install "nginx" with docker and launch on port 5000
+run image "docker.io/nginxdemos/hello" on port "5000:80" named "nginx-demo" in background
+wait until url "http://127.0.0.1:5000" responds timeout 15 seconds
 ```
 
 | `sh` / `sqlite3` / `docker` | `hsb` |
 | --- | --- |
 | `ps aux --sort=-%mem \| awk '$6>512000 {print $2,$11}' \| head -n5` | `get processes where memory is greater than 500mb then sort by memory then first 5 lines then select pid, name` |
-| `docker pull nginx && docker run -d -p 5000:5000 nginx` | `install "nginx" with docker and launch on port 5000` |
+| `docker run -d -p 5000:80 --name nginx-demo nginxdemos/hello` | `run image "docker.io/nginxdemos/hello" on port "5000:80" named "nginx-demo" in background` |
 | `sqlite3 app.db "SELECT name FROM users WHERE age > 18;"` | `get rows from database "app.db" table "users" where age is greater than 18 then select name` |
 | `pbcopy` / `xclip -sel clip` / `Set-Clipboard` | `copy output of running "git status" to clipboard` |
 | `qrencode -t ANSIUTF8 "https://github.com/dksh34/hashbrowny"` | `generate qr code for "https://github.com/dksh34/hashbrowny"` |
 
-From outside any repository directory, `start project` scans common workspace folders, asks which project to open, `cd`s into it, sets `PORT=5000`, and starts the project's dev server (`cargo run`, `npm run dev`, `manage.py runserver`, or `go run .`).
+Launching `docker.io/nginxdemos/hello` on port `5000` through Podman, waiting for HTTP `200`, inspecting container stats, testing TCP latency on `:5000`, and opening `http://127.0.0.1:5000` in Firefox:
 
-![project launcher, docker, and QR output](assets/demo-autopilot.webp)
+![Podman container launched on port 5000 and opened in Firefox](assets/demo-autopilot.webp)
 
-Watch as [MP4](assets/videos/demo-autopilot.mp4) or [WebM](assets/videos/demo-autopilot.webm).
+Watch as [MP4](assets/videos/demo-autopilot.mp4) or [WebM](assets/videos/demo-autopilot.webm). Static capture: [port-5000-live.png](assets/screenshots/port-5000-live.png).
+
+From outside any repository directory, `start project` also scans common workspace folders, prompts you to pick a project, `cd`s into it, sets `PORT=5000`, and runs the project's dev server (`cargo run`, `npm run dev`, `manage.py runserver`, or `go run .`).
 
 ## Interactive UI
 

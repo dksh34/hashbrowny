@@ -465,7 +465,7 @@ class TerminalRenderer:
         self.width = raw_w + (raw_w % 2)
         self.height = raw_h + (raw_h % 2)
 
-    def render(self, vt: VirtualTerminal, out_png: Path) -> None:
+    def render_surface(self, vt: VirtualTerminal) -> cairo.ImageSurface:
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, self.width, self.height)
         ctx = cairo.Context(surf)
 
@@ -613,7 +613,10 @@ class TerminalRenderer:
         ctx.set_line_width(1.2)
         ctx.stroke()
 
-        surf.write_to_png(str(out_png))
+        return surf
+
+    def render(self, vt: VirtualTerminal, out_png: Path) -> None:
+        self.render_surface(vt).write_to_png(str(out_png))
 
 
 class PtySession:
@@ -629,6 +632,7 @@ class PtySession:
         title: str,
         frames_dir: Path,
         fps: int = 20,
+        font_pt: int = 13,
     ) -> None:
         self.cols = cols
         self.rows = rows
@@ -636,7 +640,7 @@ class PtySession:
         self.frames_dir = frames_dir
         self.frames_dir.mkdir(parents=True, exist_ok=True)
         self.frame_idx = 0
-        self.renderer = TerminalRenderer(cols, rows, title)
+        self.renderer = TerminalRenderer(cols, rows, title, font_pt=font_pt)
 
         env = os.environ.copy()
         env["TERM"] = "xterm-256color"
@@ -792,7 +796,7 @@ def find_hsb_binary() -> Path:
     return rel
 
 
-def setup_sandbox(tmp: Path) -> tuple[Path, Path, Path, dict[str, str]]:
+def setup_sandbox(tmp: Path) -> tuple[Path, Path, dict[str, str]]:
     work = tmp / "work"
     work.mkdir()
     src = work / "src"
@@ -807,17 +811,6 @@ def setup_sandbox(tmp: Path) -> tuple[Path, Path, Path, dict[str, str]]:
     (ws / "core-engine" / "Cargo.toml").write_text('[package]\nname="core-engine"\nversion="0.1.0"\n')
     (ws / "analytics-api").mkdir(parents=True)
     (ws / "analytics-api" / "app.py").write_text('print("ok")\n')
-
-    mock_docker = tmp / "mock_docker.sh"
-    mock_docker.write_text(
-        '#!/bin/sh\n'
-        'case "$1" in\n'
-        '  pull) echo "Downloaded newer image for $2" ;;\n'
-        '  run) echo "7c4f21a9e3b8 (0.0.0.0:5000->5000/tcp)" ;;\n'
-        '  stats) echo \'{"Name":"nginx-5000","CPUPerc":"0.38%","MemUsage":"18.2MiB / 8GiB","NetIO":"4.1kB / 1.8kB","PIDs":"3"}\' ;;\n'
-        'esac\n'
-    )
-    mock_docker.chmod(mock_docker.stat().st_mode | stat.S_IEXEC)
 
     hist = tmp / "hsb_history.txt"
     search_hist = tmp / "search_history.txt"
@@ -835,10 +828,8 @@ def setup_sandbox(tmp: Path) -> tuple[Path, Path, Path, dict[str, str]]:
         "HSB_VAULT_PATH": str(vault),
         "HSB_VAULT_KEY": "demo-key",
         "HSB_PROJECTS_ROOT": str(ws),
-        "HSB_DRY_PROJECT_START": "1",
-        "HSB_CONTAINER_BIN": str(mock_docker),
     }
-    return work, ws, mock_docker, env
+    return work, ws, env
 
 
 def record_demo_hero(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> None:
@@ -955,54 +946,205 @@ def record_demo_tui(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> No
     encode_recording(frames, "demo-tui")
 
 
+def build_browser_window_surface(page_png: Path, url: str, width: int, height: int) -> cairo.ImageSurface:
+    """Frames a real Firefox page screenshot inside a clean dark browser chrome."""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    ctx = cairo.Context(surf)
+    rad = 12.0
+    chrome_h = 40.0
+
+    ctx.new_sub_path()
+    ctx.arc(width - rad, rad, rad, -math.pi / 2, 0)
+    ctx.arc(width - rad, height - rad, rad, 0, math.pi / 2)
+    ctx.arc(rad, height - rad, rad, math.pi / 2, math.pi)
+    ctx.arc(rad, rad, rad, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+    ctx.set_source_rgb(1.0, 1.0, 1.0)
+    ctx.fill_preserve()
+    ctx.save()
+    ctx.clip()
+
+    # Browser chrome strip
+    ctx.rectangle(0, 0, width, chrome_h)
+    ctx.set_source_rgb(*rgb_float(CHROME_BG))
+    ctx.fill()
+    for dx, col in [(20, (224, 108, 117)), (38, (229, 192, 123)), (56, (152, 195, 121))]:
+        ctx.arc(dx, chrome_h / 2.0, 5.0, 0, 2 * math.pi)
+        ctx.set_source_rgb(*rgb_float(col))
+        ctx.fill()
+
+    # URL address bar
+    bar_x = 84
+    bar_w = max(180, width - 104)
+    ctx.rectangle(bar_x, 8, bar_w, 24)
+    ctx.set_source_rgb(*rgb_float(OUTER_BG))
+    ctx.fill()
+    ctx.rectangle(bar_x + 0.5, 8.5, bar_w - 1, 23)
+    ctx.set_source_rgb(*rgb_float(BORDER_COL))
+    ctx.set_line_width(1.0)
+    ctx.stroke()
+
+    u_layout = PangoCairo.create_layout(ctx)
+    u_layout.set_font_description(Pango.FontDescription.from_string("JetBrains Mono 11"))
+    u_layout.set_text(url, -1)
+    _, u_log = u_layout.get_pixel_extents()
+    ctx.move_to(bar_x + 12, 8 + (24 - u_log.height) / 2.0)
+    ctx.set_source_rgb(*rgb_float(DEFAULT_FG))
+    PangoCairo.show_layout(ctx, u_layout)
+
+    # Real Firefox page capture scaled smoothly into content viewport
+    page_surf = cairo.ImageSurface.create_from_png(str(page_png))
+    pw = page_surf.get_width()
+    ph = page_surf.get_height()
+    avail_w = width
+    avail_h = height - chrome_h
+    sx = avail_w / pw
+    sy = avail_h / ph
+    ctx.save()
+    ctx.translate(0, chrome_h)
+    ctx.scale(sx, sy)
+    ctx.set_source_surface(page_surf, 0, 0)
+    ctx.get_source().set_filter(cairo.FILTER_BILINEAR)
+    ctx.paint()
+    ctx.restore()
+
+    ctx.restore()
+    ctx.new_sub_path()
+    ctx.arc(width - 0.5 - rad, 0.5 + rad, rad, -math.pi / 2, 0)
+    ctx.arc(width - 0.5 - rad, height - 0.5 - rad, rad, 0, math.pi / 2)
+    ctx.arc(0.5 + rad, height - 0.5 - rad, rad, math.pi / 2, math.pi)
+    ctx.arc(0.5 + rad, 0.5 + rad, rad, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+    ctx.set_source_rgb(*rgb_float(BORDER_COL))
+    ctx.set_line_width(1.2)
+    ctx.stroke()
+    return surf
+
+
+def capture_url_firefox(url: str, width: int, height: int, out_png: Path, tmp: Path) -> None:
+    ff = shutil.which("firefox")
+    if not ff:
+        raise RuntimeError("firefox is required for real browser capture")
+    ff_profile = tmp / f"ff_prof_{out_png.stem}"
+    ff_profile.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["MOZ_HEADLESS"] = "1"
+    subprocess.run(
+        [
+            ff,
+            "--headless",
+            "--no-remote",
+            "-profile", str(ff_profile),
+            f"--screenshot={out_png}",
+            f"--window-size={width},{height}",
+            url,
+        ],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with Image.open(out_png) as img:
+        extrema = img.convert("RGB").getextrema()
+        if all(lo == hi for lo, hi in extrema):
+            raise RuntimeError(f"Captured {out_png} appears blank")
+
+
 def record_demo_autopilot(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> None:
+    """Records real Podman container launch on :5000 + live http://127.0.0.1:5000 browser reveal."""
+    desk_w, desk_h = 1440, 860
     frames = tmp / "frames_autopilot"
+    frames.mkdir(parents=True, exist_ok=True)
+
+    # Launch real hsb PTY sized to fit the left half cleanly during split-screen reveal
     sess = PtySession(
         argv=[str(hsb)],
         cwd=work,
         env_extra=env,
-        cols=108,
+        cols=68,
         rows=28,
-        title="hsb — Project Autopilot (:5000), Docker & Transpiler",
+        title="hsb — Real Podman Container & Port 5000 Launch",
         frames_dir=frames,
+        font_pt=12,
     )
+
+    term_w = sess.renderer.width
+    term_h = sess.renderer.height
+
+    def composite_desktop(term_x: int, term_y: int, browser_surf: cairo.ImageSurface | None = None, browser_x: int = 0, browser_y: int = 0, hold: int = 1) -> Path:
+        desk = cairo.ImageSurface(cairo.FORMAT_ARGB32, desk_w, desk_h)
+        dctx = cairo.Context(desk)
+        dctx.set_source_rgb(*rgb_float(OUTER_BG))
+        dctx.paint()
+        t_surf = sess.renderer.render_surface(sess.vt)
+        dctx.set_source_surface(t_surf, term_x, term_y)
+        dctx.paint()
+        if browser_surf is not None:
+            dctx.set_source_surface(browser_surf, browser_x, browser_y)
+            dctx.paint()
+        first = frames / f"frame_{sess.frame_idx:05d}.png"
+        desk.write_to_png(str(first))
+        sess.frame_idx += 1
+        for _ in range(hold - 1):
+            nxt = frames / f"frame_{sess.frame_idx:05d}.png"
+            os.link(first, nxt)
+            sess.frame_idx += 1
+        return first
+
+    cx = (desk_w - term_w) // 2
+    cy = (desk_h - term_h) // 2
+
+    def type_on_desktop(text: str) -> None:
+        for idx, ch in enumerate(text):
+            sess._write_master(ch.encode("utf-8"))
+            sess.drain(0.025)
+            if idx % 2 == 0 or idx == len(text) - 1:
+                composite_desktop(cx, cy, hold=1)
+
+    def run_on_desktop(cmd: str, pause_s: float) -> None:
+        type_on_desktop(cmd)
+        sess._write_master(b"\r")
+        sess.drain(0.25)
+        sess.wait_until_idle(6.0)
+        composite_desktop(cx, cy, hold=max(1, int(round(pause_s * sess.fps))))
+
     sess.wait_until_idle(2.0)
-    sess.hold_seconds(0.4)
+    composite_desktop(cx, cy, hold=10)
 
-    # 1. Start project from outside a repo (auto-discovers + prompts picker)
-    sess.type_text("start project", per_char_frames=1, wait_s=0.03)
-    sess.send_key(b"\r", wait_s=0.2, frames=2)
+    # 1. Real Podman launch on port 5000 + real HTTP healthcheck + stats + TCP check
+    run_on_desktop('run image "docker.io/nginxdemos/hello" on port "5000:80" named "nginx-demo" in background', 1.2)
+    run_on_desktop('wait until url "http://127.0.0.1:5000" responds timeout 15 seconds', 1.0)
+    run_on_desktop("show container stats", 1.3)
+    run_on_desktop('test port 5000 on "127.0.0.1"', 1.0)
+
+    # 2. Capture live Firefox view of http://127.0.0.1:5000 and open it beside the terminal
+    left_x = 18
+    right_x = left_x + term_w + 16
+    browser_w = max(520, desk_w - right_x - 18)
+    browser_h = term_h - 28
+    raw_page = tmp / "nginx_5000.png"
+    capture_url_firefox("http://127.0.0.1:5000/", browser_w, browser_h - 40, raw_page, tmp)
+    browser_surf = build_browser_window_surface(raw_page, "http://127.0.0.1:5000", browser_w, browser_h)
+
+    type_on_desktop('show "Live at http://127.0.0.1:5000"')
+    sess._write_master(b"\r")
     sess.wait_until_idle(1.0)
-    sess.hold_seconds(1.4)
-    sess.type_text("2", per_char_frames=1, wait_s=0.03)
-    sess.send_key(b"\r", wait_s=0.2, frames=2)
-    sess.wait_until_idle(1.0)
-    sess.hold_seconds(1.5)
 
-    # 2. Docker launch on port 5000 + container stats
-    sess.type_text('install "nginx" with docker and launch on port 5000', per_char_frames=1, wait_s=0.025)
-    sess.send_key(b"\r", wait_s=0.2, frames=1)
-    sess.wait_until_idle(1.2)
-    sess.hold_seconds(1.2)
+    browser_y = cy + 14
+    steps = 14
+    for s in range(1, steps + 1):
+        t = s / steps
+        ease = 1.0 - (1.0 - t) ** 3
+        tx = int(round(cx + (left_x - cx) * ease))
+        bx = int(round(desk_w + (right_x - desk_w) * ease))
+        composite_desktop(tx, cy, browser_surf, bx, browser_y, hold=1)
 
-    sess.type_text("show container stats", per_char_frames=1, wait_s=0.025)
-    sess.send_key(b"\r", wait_s=0.2, frames=1)
-    sess.wait_until_idle(1.2)
-    sess.hold_seconds(1.4)
+    last_split = composite_desktop(left_x, cy, browser_surf, right_x, browser_y, hold=80)
+    shutil.copyfile(last_split, SHOTS_DIR / "port-5000-live.png")
+    print("✓ Captured live port 5000 browser reveal -> assets/screenshots/port-5000-live.png")
 
-    # 3. Real Unicode QR code
-    sess.type_text('generate qr code for "https://github.com/dksh34/hashbrowny"', per_char_frames=1, wait_s=0.025)
-    sess.send_key(b"\r", wait_s=0.2, frames=1)
-    sess.wait_until_idle(1.2)
-    sess.hold_seconds(2.0)
-
-    # 4. Bash transpiler output
-    sess.type_text(f"{hsb} --to-bash {REPO_ROOT / 'examples' / 'showcase.hsb'}", per_char_frames=1, wait_s=0.025)
-    sess.send_key(b"\r", wait_s=0.2, frames=1)
-    sess.wait_until_idle(1.2)
-    sess.hold_seconds(2.0)
-
-    sess.send_key(b"\x04", wait_s=0.2, frames=1)
+    sess._write_master(b"\x04")
+    sess.drain(0.2)
     sess.close()
     encode_recording(frames, "demo-autopilot")
 
@@ -1074,13 +1216,18 @@ def main() -> int:
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
     hsb = find_hsb_binary()
 
-    with tempfile.TemporaryDirectory(prefix="hsb_media_") as raw_tmp:
-        tmp = Path(raw_tmp)
-        work, _ws, _md, env = setup_sandbox(tmp)
-        record_demo_hero(hsb, tmp, work, env)
-        record_demo_tui(hsb, tmp, work, env)
-        record_demo_autopilot(hsb, tmp, work, env)
-        capture_playground_screenshot(hsb, tmp)
+    # Ensure clean container state before and after recording
+    subprocess.run(["podman", "rm", "-f", "nginx-demo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        with tempfile.TemporaryDirectory(prefix="hsb_media_") as raw_tmp:
+            tmp = Path(raw_tmp)
+            work, _ws, env = setup_sandbox(tmp)
+            record_demo_hero(hsb, tmp, work, env)
+            record_demo_autopilot(hsb, tmp, work, env)
+            record_demo_tui(hsb, tmp, work, env)
+            capture_playground_screenshot(hsb, tmp)
+    finally:
+        subprocess.run(["podman", "rm", "-f", "nginx-demo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return 0
 
