@@ -856,7 +856,7 @@ def record_demo_hero(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> N
         env_extra=env,
         cols=108,
         rows=28,
-        title="hsb — Interactive Structured English Shell",
+        title="hsb — Structured English Shell",
         frames_dir=frames,
     )
     sess.wait_until_idle(2.0)
@@ -879,71 +879,192 @@ def record_demo_hero(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> N
     encode_recording(frames, "demo-hero")
 
 
-def record_demo_tui(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> None:
-    frames = tmp / "frames_tui"
+def seed_hub_state(hsb: Path, work: Path, env: dict[str, str]) -> None:
+    seed_script = """
+snapshot folder "src" as "pre-deploy"
+set config key "server.port" to 5000
+set config key "env.mode" to "production"
+save note "Verify release binary checksums" tagged "release"
+save secret "api_signing_key" as "demo-secret-value"
+"""
+    subprocess.run(
+        [str(hsb), "-c", seed_script],
+        cwd=str(work),
+        env={**os.environ, **env},
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
+def record_demo_cheatsheet(hsb: Path, tmp: Path, env: dict[str, str]) -> None:
+    frames = tmp / "frames_cheatsheet"
     sess = PtySession(
         argv=[str(hsb), "cheatsheet"],
         cwd=REPO_ROOT,
         env_extra=env,
         cols=122,
         rows=33,
-        title="hsb cheatsheet / files / hub / studio — [F1–F4] Unified TUI Suite",
+        title="hsb cheatsheet [F1] — Command Search & Live Runner",
         frames_dir=frames,
     )
     sess.wait_until_idle(2.0)
     sess.hold_seconds(0.8)
 
-    # F1: Cheatsheet search + live execution
+    # Filter by category chip
+    sess.type_text("cat:devops", per_char_frames=2, wait_s=0.04)
+    sess.hold_seconds(1.0)
+    for _ in range(10):
+        sess.send_key(b"\x7f", wait_s=0.02, frames=1)
+
+    # Intent synonym search
+    sess.type_text("kill port", per_char_frames=2, wait_s=0.04)
+    sess.hold_seconds(1.0)
+    for _ in range(9):
+        sess.send_key(b"\x7f", wait_s=0.02, frames=1)
+
+    # Live parameter editing & execution
     sess.type_text("hash text", per_char_frames=2, wait_s=0.04)
-    sess.send_key(b"\x1b", wait_s=0.08, frames=2)  # Esc closes dropdown
-    sess.send_key(b"\r", wait_s=0.1, frames=2)     # Focus parameter input
-    sess.send_key(b"\r", wait_s=0.25, frames=2)    # Run command & populate Live Output
+    sess.send_key(b"\x1b", wait_s=0.08, frames=2)  # close dropdown
+    sess.send_key(b"\r", wait_s=0.1, frames=2)     # focus parameter field
+    for _ in range(3):
+        sess.send_key(b"\x7f", wait_s=0.02, frames=1)
+    sess.type_text("hashbrowny", per_char_frames=2, wait_s=0.04)
+    sess.send_key(b"\r", wait_s=0.25, frames=2)    # execute inside Live Output
     sess.wait_until_idle(1.2)
-    sess.hold_seconds(1.6)
+    sess.hold_seconds(2.0)
     sess.save_screenshot(SHOTS_DIR / "cheatsheet.png")
 
-    # F2: Files & Projects
-    sess.send_key(b"\x1bOQ", wait_s=0.2, frames=2)  # F2
-    sess.wait_until_idle(1.0)
-    # Navigate down to `examples/` and open it, then select `showcase.hsb` or preview Cargo.toml
-    sess.type_text("/Cargo.toml", per_char_frames=1, wait_s=0.03)
+    sess.send_key(b"\x11", wait_s=0.15, frames=1)
+    sess.close()
+    encode_recording(frames, "demo-cheatsheet")
+
+
+def record_demo_files(hsb: Path, tmp: Path, env: dict[str, str]) -> None:
+    frames = tmp / "frames_files"
+    sess = PtySession(
+        argv=[str(hsb), "files"],
+        cwd=REPO_ROOT,
+        env_extra=env,
+        cols=122,
+        rows=33,
+        title="hsb files [F2] — Dual-Pane File & Project Browser",
+        frames_dir=frames,
+    )
+    sess.wait_until_idle(2.0)
+    sess.hold_seconds(0.8)
+
+    # Filter to Cargo.toml and preview + hash SHA-256
+    sess.type_text("/Cargo.toml", per_char_frames=2, wait_s=0.03)
     sess.send_key(b"\r", wait_s=0.1, frames=2)
-    sess.send_key(b"\x1b[B", wait_s=0.1, frames=2)  # Down onto Cargo.toml
-    sess.hold_seconds(1.5)
+    sess.send_key(b"\x1b[B", wait_s=0.15, frames=2)
+    sess.hold_seconds(1.0)
+    sess.send_key(b"h", wait_s=0.2, frames=2)
+    sess.hold_seconds(1.4)
     sess.save_screenshot(SHOTS_DIR / "files.png")
+
+    # Clear filter and inspect [ Projects ] view
     sess.send_key(b"/", wait_s=0.05, frames=1)
     for _ in range(10):
         sess.send_key(b"\x7f", wait_s=0.01, frames=1)
-    sess.send_key(b"\r", wait_s=0.05, frames=1)
-    sess.send_key(b"p", wait_s=0.2, frames=2)  # Toggle [ Projects ] view
-    sess.hold_seconds(1.2)
+    sess.send_key(b"\r", wait_s=0.08, frames=1)
+    sess.send_key(b"p", wait_s=0.25, frames=2)
+    sess.hold_seconds(1.4)
+    sess.send_key(b"p", wait_s=0.2, frames=2)
 
-    # F3: Mission Control (Hub)
-    sess.send_key(b"\x1bOR", wait_s=0.25, frames=2)  # F3
+    # Run inline command inside browser
+    sess.send_key(b":", wait_s=0.08, frames=1)
+    sess.type_text('count code lines in "src/tui"', per_char_frames=2, wait_s=0.03)
+    sess.send_key(b"\r", wait_s=0.3, frames=2)
     sess.wait_until_idle(1.5)
+    sess.hold_seconds(2.0)
+
+    sess.send_key(b"\x11", wait_s=0.15, frames=1)
+    sess.close()
+    encode_recording(frames, "demo-files")
+
+
+def record_demo_hub(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> None:
+    seed_hub_state(hsb, work, env)
+    frames = tmp / "frames_hub"
+    sess = PtySession(
+        argv=[str(hsb), "hub"],
+        cwd=work,
+        env_extra=env,
+        cols=122,
+        rows=33,
+        title="hsb hub [F3] — Processes, Ports, Containers, Snapshots & Vault",
+        frames_dir=frames,
+    )
+    sess.wait_until_idle(2.0)
     sess.hold_seconds(1.5)
     sess.save_screenshot(SHOTS_DIR / "hub.png")
-    sess.send_key(b"\t", wait_s=0.35, frames=4)  # Containers & Cluster
-    sess.hold_seconds(1.0)
-    sess.send_key(b"\t", wait_s=0.25, frames=4)  # Snapshots & Tasks
-    sess.hold_seconds(1.0)
 
-    # F4: Predictive Studio + Ctrl+P Command Palette
-    sess.send_key(b"\x1bOS", wait_s=0.2, frames=2)  # F4
-    sess.wait_until_idle(1.0)
-    sess.type_text("get sys", per_char_frames=2, wait_s=0.04)
-    sess.send_key(b"\t", wait_s=0.1, frames=3)  # accept autocomplete
-    sess.send_key(b"\r", wait_s=0.25, frames=2)
-    sess.wait_until_idle(1.2)
-    sess.hold_seconds(1.0)
-    sess.send_key(b"\x10", wait_s=0.15, frames=3)  # Ctrl+P open fuzzy palette
-    sess.type_text("snapshot", per_char_frames=2, wait_s=0.04)
+    # Filter port 5000 live
+    sess.type_text("/5000", per_char_frames=2, wait_s=0.04)
+    sess.send_key(b"\r", wait_s=0.15, frames=2)
+    sess.hold_seconds(1.3)
+    sess.send_key(b"/", wait_s=0.05, frames=1)
+    for _ in range(4):
+        sess.send_key(b"\x7f", wait_s=0.02, frames=1)
+    sess.send_key(b"\r", wait_s=0.1, frames=2)
+
+    # Tab 2: Containers & Cluster (showing live nginx-demo Podman container)
+    sess.send_key(b"\t", wait_s=0.5, frames=4)
+    sess.hold_seconds(1.8)
+
+    # Tab 3: Snapshots & Tasks
+    sess.send_key(b"\t", wait_s=0.3, frames=4)
     sess.hold_seconds(1.6)
-    sess.save_screenshot(SHOTS_DIR / "studio.png")
 
-    sess.send_key(b"\x11", wait_s=0.15, frames=1)  # Ctrl+Q exit cleanly
+    # Tab 4: Vault, Config & Notes
+    sess.send_key(b"\t", wait_s=0.3, frames=4)
+    sess.hold_seconds(1.8)
+
+    sess.send_key(b"\x11", wait_s=0.15, frames=1)
     sess.close()
-    encode_recording(frames, "demo-tui")
+    encode_recording(frames, "demo-hub")
+
+
+def record_demo_studio(hsb: Path, tmp: Path, work: Path, env: dict[str, str]) -> None:
+    frames = tmp / "frames_studio"
+    sess = PtySession(
+        argv=[str(hsb), "--studio"],
+        cwd=work,
+        env_extra=env,
+        cols=122,
+        rows=33,
+        title="hsb --studio [F4] — Ghost-Text Completion & Ctrl+P Command Palette",
+        frames_dir=frames,
+    )
+    sess.wait_until_idle(2.0)
+    sess.hold_seconds(0.8)
+
+    # Inline ghost-text completion + execution
+    sess.type_text("get sys", per_char_frames=2, wait_s=0.045)
+    sess.hold_seconds(0.9)
+    sess.send_key(b"\t", wait_s=0.12, frames=3)
+    sess.hold_seconds(0.6)
+    sess.send_key(b"\r", wait_s=0.3, frames=2)
+    sess.wait_until_idle(1.2)
+    sess.hold_seconds(1.2)
+
+    # Ctrl+P Command Palette -> insert template -> fill tab-stops -> execute
+    sess.send_key(b"\x10", wait_s=0.2, frames=3)
+    sess.type_text("snapshot", per_char_frames=2, wait_s=0.04)
+    sess.hold_seconds(1.4)
+    sess.save_screenshot(SHOTS_DIR / "studio.png")
+    sess.send_key(b"\r", wait_s=0.15, frames=3)
+    sess.type_text("src", per_char_frames=2, wait_s=0.04)
+    sess.send_key(b"\t", wait_s=0.12, frames=3)
+    sess.type_text("v7-release", per_char_frames=2, wait_s=0.04)
+    sess.hold_seconds(0.7)
+    sess.send_key(b"\r", wait_s=0.3, frames=2)
+    sess.wait_until_idle(1.2)
+    sess.hold_seconds(1.8)
+
+    sess.send_key(b"\x11", wait_s=0.15, frames=1)
+    sess.close()
+    encode_recording(frames, "demo-studio")
 
 
 def build_browser_window_surface(page_png: Path, url: str, width: int, height: int) -> cairo.ImageSurface:
@@ -1149,68 +1270,6 @@ def record_demo_autopilot(hsb: Path, tmp: Path, work: Path, env: dict[str, str])
     encode_recording(frames, "demo-autopilot")
 
 
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def capture_playground_screenshot(hsb: Path, tmp: Path) -> None:
-    ff = shutil.which("firefox")
-    if not ff:
-        raise RuntimeError("firefox is required for real playground screenshot capture")
-    port = free_port()
-    out_png = SHOTS_DIR / "playground.png"
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    ff_profile = tmp / "ff_profile"
-    ff_profile.mkdir(parents=True, exist_ok=True)
-
-    srv = subprocess.Popen(
-        [str(hsb), "playground", "--port", str(port)],
-        cwd=str(REPO_ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        # Wait for HTTP listener
-        for _ in range(50):
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                    break
-            except OSError:
-                time.sleep(0.1)
-
-        env = os.environ.copy()
-        env["MOZ_HEADLESS"] = "1"
-        subprocess.run(
-            [
-                ff,
-                "--headless",
-                "--no-remote",
-                "-profile", str(ff_profile),
-                f"--screenshot={out_png}",
-                "--window-size=1440,860",
-                f"http://127.0.0.1:{port}/",
-            ],
-            env=env,
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        # Ensure clean RGB PNG with no zero-variance frame
-        with Image.open(out_png) as img:
-            extrema = img.convert("RGB").getextrema()
-            if all(lo == hi for lo, hi in extrema):
-                raise RuntimeError("Captured playground.png appears blank")
-        print(f"✓ Captured Firefox screenshot -> {out_png.relative_to(REPO_ROOT)}")
-    finally:
-        srv.terminate()
-        try:
-            srv.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            srv.kill()
-
-
 def main() -> int:
     VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1224,8 +1283,10 @@ def main() -> int:
             work, _ws, env = setup_sandbox(tmp)
             record_demo_hero(hsb, tmp, work, env)
             record_demo_autopilot(hsb, tmp, work, env)
-            record_demo_tui(hsb, tmp, work, env)
-            capture_playground_screenshot(hsb, tmp)
+            record_demo_cheatsheet(hsb, tmp, env)
+            record_demo_files(hsb, tmp, env)
+            record_demo_hub(hsb, tmp, work, env)
+            record_demo_studio(hsb, tmp, work, env)
     finally:
         subprocess.run(["podman", "rm", "-f", "nginx-demo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
