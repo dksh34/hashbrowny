@@ -437,12 +437,58 @@ pub fn show_container_stats() -> Result<Vec<StreamRecord>> {
                     .unwrap_or_default()
             };
             rec.insert("name".to_string(), Value::String(get_s(&["Name", "name"])));
-            rec.insert("cpu".to_string(), Value::String(get_s(&["CPUPerc", "cpu_percent", "cpu"])));
-            rec.insert(
-                "memory".to_string(),
-                Value::String(get_s(&["MemUsage", "mem_usage", "memory"])),
-            );
-            rec.insert("net_io".to_string(), Value::String(get_s(&["NetIO", "net_io"])));
+            let cpu_str = match obj
+                .get("CPUPerc")
+                .or_else(|| obj.get("cpu_percent"))
+                .or_else(|| obj.get("cpu"))
+                .or_else(|| obj.get("CPU"))
+                .or_else(|| obj.get("AvgCPU"))
+            {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(serde_json::Value::Number(n)) => n
+                    .as_f64()
+                    .map(|f| format!("{:.2}%", f))
+                    .unwrap_or_else(|| n.to_string()),
+                _ => String::new(),
+            };
+            rec.insert("cpu".to_string(), Value::String(cpu_str));
+
+            let mem_str = match obj
+                .get("MemUsage")
+                .or_else(|| obj.get("mem_usage"))
+                .or_else(|| obj.get("memory"))
+            {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(serde_json::Value::Number(n)) => n
+                    .as_u64()
+                    .map(|b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)))
+                    .unwrap_or_else(|| n.to_string()),
+                _ => String::new(),
+            };
+            rec.insert("memory".to_string(), Value::String(mem_str));
+
+            let net_str = match obj.get("NetIO").or_else(|| obj.get("net_io")) {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                _ => match obj.get("Network") {
+                    Some(serde_json::Value::Object(nets)) => {
+                        let mut rx: u64 = 0;
+                        let mut tx: u64 = 0;
+                        for iface in nets.values() {
+                            if let Some(m) = iface.as_object() {
+                                rx = rx.saturating_add(
+                                    m.get("RxBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                                );
+                                tx = tx.saturating_add(
+                                    m.get("TxBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                                );
+                            }
+                        }
+                        format!("{} B / {} B", rx, tx)
+                    }
+                    _ => String::new(),
+                },
+            };
+            rec.insert("net_io".to_string(), Value::String(net_str));
             rec.insert("pids".to_string(), Value::String(get_s(&["PIDs", "pids"])));
             rows.push(rec);
         }
