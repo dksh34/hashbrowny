@@ -2,7 +2,7 @@ Name:           hashbrowny
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        Cross-platform scripting language and interactive shell in pure structured English
-License:        MIT OR Apache-2.0
+License:        MIT
 URL:            https://hashbrowny.sh
 
 %description
