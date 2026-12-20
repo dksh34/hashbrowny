@@ -6,6 +6,18 @@
 
 It compiles to a standalone Rust binary with no C dependencies on Linux, Windows, and macOS, includes four full-screen terminal CLIs (`hsb cheatsheet`, `hsb files`, `hsb hub`, `hsb --studio`), and exports `.hsb` scripts to Bash, Zsh, or PowerShell.
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Rust](https://img.shields.io/badge/rust-pure%20Rust-orange)
+![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)
+
+**Quick access:** [Install (Linux/macOS)](#linux--macos-release-binary-installer) · [Install (Windows)](#windows-powershell) · [Native packages](#native-packages) · [Build from source](#build-from-source) · [Language tour](#quick-start--language-tour) · [CLIs](#the-four-clis) · [Commands](#built-in-command-reference) · [License](#license)
+
+| Install | Command |
+| --- | --- |
+| Linux / macOS | `curl -fsSL https://raw.githubusercontent.com/dksh34/hashbrowny/main/installers/web/install.sh \| sh` |
+| Windows | `irm https://raw.githubusercontent.com/dksh34/hashbrowny/main/installers/web/install.ps1 \| iex` |
+| From source | `cargo build --release && sudo ./installers/linux/install.sh` |
+
 ## Contents
 
 - [Installation](#installation)
@@ -267,4 +279,4 @@ python3 scripts/record_media.py
 
 ## License
 
-Dual-licensed under `MIT` or `Apache-2.0`. See [Cargo.toml](Cargo.toml).
+Released under the [MIT License](LICENSE).

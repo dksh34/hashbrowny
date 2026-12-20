@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Hashbrowny Systems Engineering"]
 description = "Hashbrowny (hsb): A cross-platform scripting language and interactive shell written in pure structured English"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 readme = "README.md"
 default-run = "hsb"
 
